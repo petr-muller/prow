@@ -20,8 +20,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	htmltemplate "html/template"
 	"path/filepath"
-	"text/template"
 
 	"golang.org/x/net/html"
 
@@ -39,10 +39,11 @@ func init() {
 type Lens struct{}
 
 type document struct {
-	Filename string
-	ID       string
-	Title    string
-	Content  string
+	Filename    string
+	ID          string
+	Title       string
+	Description string
+	Content     string
 }
 
 // Config returns the lens's configuration.
@@ -57,7 +58,7 @@ func (lens Lens) Config() lenses.LensConfig {
 
 // Header renders the content of <head> from template.html.
 func (lens Lens) Header(artifacts []api.Artifact, resourceDir string, config json.RawMessage, spyglassConfig config.Spyglass) string {
-	t, err := template.ParseFiles(filepath.Join(resourceDir, "template.html"))
+	t, err := htmltemplate.ParseFiles(filepath.Join(resourceDir, "template.html"))
 	if err != nil {
 		return fmt.Sprintf("<!-- FAILED LOADING HEADER: %v -->", err)
 	}
@@ -91,7 +92,7 @@ func (lens Lens) Body(artifacts []api.Artifact, resourceDir string, data string,
 		documents = append(documents, extractDocumentDetails(name, i, content))
 	}
 
-	template, err := template.ParseFiles(filepath.Join(resourceDir, "template.html"))
+	template, err := htmltemplate.ParseFiles(filepath.Join(resourceDir, "template.html"))
 	if err != nil {
 		logrus.WithError(err).Error("Error executing template.")
 		return fmt.Sprintf("Failed to load template file: %v", err)
@@ -114,24 +115,12 @@ func extractDocumentDetails(name string, id int, content []byte) document {
 		Content:  string(content),
 	}
 
-	description := ""
 	token := html.NewTokenizer(bytes.NewReader(content))
 	isTitle := false
 	for {
 		switch token.Next() {
 		case html.ErrorToken:
 			doc.Content = injectHeightNotifier(doc.Content, doc.ID)
-			// Escape the content as we are going to put this into an iframe's srcdoc attribute.
-			// We can not reference the src directly because we have to inject the height notifier.
-			// & has to be escaped as well as ", otherwise character references already in the
-			// document (e.g. a nested srcdoc's &quot;) are decoded one level too early.
-			// Ref: https://html.spec.whatwg.org/multipage/iframe-embed-object.html#attr-iframe-srcdoc
-			doc.Content = html.EscapeString(doc.Content)
-
-			if description != "" {
-				doc.Title = doc.Title + fmt.Sprintf(` <abbr class="icon material-icons" title="%s">info</abbr>`, description)
-			}
-
 			return doc
 		case html.StartTagToken, html.SelfClosingTagToken:
 			tt := token.Token()
@@ -149,7 +138,7 @@ func extractDocumentDetails(name string, id int, content []byte) document {
 					}
 				}
 				if isDescription {
-					description = content
+					doc.Description = content
 				}
 			}
 		case html.TextToken:

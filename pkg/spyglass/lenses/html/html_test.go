@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"golang.org/x/net/html"
 
 	"sigs.k8s.io/prow/pkg/config"
 	"sigs.k8s.io/prow/pkg/spyglass/api"
@@ -171,5 +172,48 @@ func TestRenderBody(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRenderBodyEscapesDocumentDetails(t *testing.T) {
+	artifact := &FakeArtifact{
+		path: "https://s3.internal/bucket/file.html",
+		content: []byte(`<head><title>&lt;b&gt; &amp; &quot;quoted&quot;</title>
+<meta name="description" content="Keep &lt; &amp; &quot;quoted&quot;"></head>`),
+	}
+	body := (Lens{}).Body([]api.Artifact{artifact}, ".", "", nil, config.Spyglass{})
+	page, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("failed to parse body: %v", err)
+	}
+
+	var heading *html.Node
+	for node := range page.Descendants() {
+		if node.Type == html.ElementNode && node.Data == "h6" {
+			heading = node
+			break
+		}
+	}
+	if heading == nil {
+		t.Fatal("missing artifact heading")
+	}
+	title := heading.FirstChild
+	if title == nil || title.Type != html.TextNode {
+		t.Fatal("artifact title is missing or was parsed as markup")
+	}
+	if got, want := title.Data, `<b> & "quoted" `; got != want {
+		t.Errorf("artifact title text = %q, want %q", got, want)
+	}
+
+	description := title.NextSibling
+	if description == nil || description.Type != html.ElementNode || description.Data != "abbr" {
+		t.Fatal("missing description abbr element")
+	}
+	wantAttrs := []html.Attribute{
+		{Key: "class", Val: "icon material-icons"},
+		{Key: "title", Val: `Keep < & "quoted"`},
+	}
+	if diff := cmp.Diff(wantAttrs, description.Attr); diff != "" {
+		t.Errorf("description attributes differ (-want +got):\n%s", diff)
 	}
 }

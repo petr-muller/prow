@@ -22,6 +22,7 @@ import (
 	"fmt"
 	htmltemplate "html/template"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/net/html"
 
@@ -44,6 +45,12 @@ type document struct {
 	Title       string
 	Description string
 	Content     string
+}
+
+// SrcdocParts lets the template emit carriage returns as character references
+// so parsing the outer attribute preserves them.
+func (doc document) SrcdocParts() []string {
+	return strings.Split(doc.Content, "\r")
 }
 
 // Config returns the lens's configuration.

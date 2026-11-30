@@ -88,8 +88,11 @@ func (lens Lens) Body(artifacts []api.Artifact, resourceDir string, data string,
 			logrus.WithError(err).WithField("artifact_url", artifact.CanonicalLink()).Warn("failed to read content")
 			continue
 		}
-		name := filepath.Base(artifact.CanonicalLink())
-		documents = append(documents, extractDocumentDetails(name, i, content))
+		path := artifact.JobPath()
+		if path == "" {
+			path = artifact.CanonicalLink()
+		}
+		documents = append(documents, extractDocumentDetails(filepath.Base(path), i, content))
 	}
 
 	template, err := htmltemplate.ParseFiles(filepath.Join(resourceDir, "template.html"))

@@ -33,8 +33,9 @@ import (
 )
 
 type FakeArtifact struct {
-	path    string
-	content []byte
+	path          string
+	canonicalLink string
+	content       []byte
 }
 
 func (fa *FakeArtifact) JobPath() string {
@@ -54,7 +55,7 @@ func (fa *FakeArtifact) UpdateMetadata(map[string]string) error {
 }
 
 func (fa *FakeArtifact) CanonicalLink() string {
-	return fa.path
+	return fa.canonicalLink
 }
 
 func (fa *FakeArtifact) ReadAt(b []byte, off int64) (int, error) {
@@ -87,7 +88,7 @@ func TestRenderBody(t *testing.T) {
 			name: "Simple",
 			artifacts: []FakeArtifact{
 				{
-					path:    "https://s3.internal/bucket/file.html",
+					path:    "file.html",
 					content: []byte(`<body>Hello world!</body>`),
 				},
 			},
@@ -96,7 +97,7 @@ func TestRenderBody(t *testing.T) {
 			name: "With quotes",
 			artifacts: []FakeArtifact{
 				{
-					path:    "https://s3.internal/bucket/file.html",
+					path:    "file.html",
 					content: []byte(`<body>"Hello world!"</body>`),
 				},
 			},
@@ -105,7 +106,7 @@ func TestRenderBody(t *testing.T) {
 			name: "With character references",
 			artifacts: []FakeArtifact{
 				{
-					path:    "https://s3.internal/bucket/file.html",
+					path:    "file.html",
 					content: []byte(`<body><p>Use &lt;b&gt; for bold</p><iframe srcdoc="<p title=&quot;x&quot;>hi</p>"></iframe></body>`),
 				},
 			},
@@ -114,7 +115,7 @@ func TestRenderBody(t *testing.T) {
 			name: "With title",
 			artifacts: []FakeArtifact{
 				{
-					path:    "https://s3.internal/bucket/file.html",
+					path:    "file.html",
 					content: []byte(`<head><title>Custom Title</title><body>Hello world!</body>`),
 				},
 			},
@@ -123,7 +124,7 @@ func TestRenderBody(t *testing.T) {
 			name: "With description",
 			artifacts: []FakeArtifact{
 				{
-					path:    "https://s3.internal/bucket/file.html",
+					path:    "file.html",
 					content: []byte(`<head><meta name="description" content="Loki is a log aggregation system"></head><body>Hello world!</body>`),
 				},
 			},
@@ -132,7 +133,7 @@ func TestRenderBody(t *testing.T) {
 			name: "With description and title",
 			artifacts: []FakeArtifact{
 				{
-					path:    "https://s3.internal/bucket/file.html",
+					path:    "file.html",
 					content: []byte(`<head><meta name="description" content="Loki is a log aggregation system"><title>Custom tools</title><body></body>`),
 				},
 			},
@@ -141,11 +142,11 @@ func TestRenderBody(t *testing.T) {
 			name: "With multiple of same name",
 			artifacts: []FakeArtifact{
 				{
-					path:    "https://s3.internal/bucket/dir1/file.html",
+					path:    "dir1/file.html",
 					content: []byte(`<head><title>File 1</title><body></body>`),
 				},
 				{
-					path:    "https://s3.internal/bucket/dir2/file.html",
+					path:    "dir2/file.html",
 					content: []byte(`<head><title>File 2</title><body></body>`),
 				},
 			},
@@ -175,9 +176,49 @@ func TestRenderBody(t *testing.T) {
 	}
 }
 
+func TestRenderBodyNamesArtifacts(t *testing.T) {
+	const signedLink = "https://storage.googleapis.com/bucket/file.html?X-Goog-Signature=abc&X-Goog-Expires=1"
+	artifacts := []api.Artifact{
+		&FakeArtifact{path: "dir1/file.html", canonicalLink: signedLink},
+		&FakeArtifact{path: "dir2/file.html", canonicalLink: signedLink},
+		&FakeArtifact{canonicalLink: "https://storage.googleapis.com/bucket/fallback.html"},
+	}
+	body := (Lens{}).Body(artifacts, ".", "", nil, config.Spyglass{})
+	page, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("failed to parse body: %v", err)
+	}
+
+	var headings, iframeIDs []string
+	for node := range page.Descendants() {
+		if node.Type != html.ElementNode {
+			continue
+		}
+		switch node.Data {
+		case "h6":
+			if node.FirstChild == nil || node.FirstChild.Type != html.TextNode {
+				t.Fatal("missing artifact heading text")
+			}
+			headings = append(headings, node.FirstChild.Data)
+		case "iframe":
+			for _, attr := range node.Attr {
+				if attr.Key == "id" {
+					iframeIDs = append(iframeIDs, attr.Val)
+				}
+			}
+		}
+	}
+	if diff := cmp.Diff([]string{"file.html", "file.html", "fallback.html"}, headings); diff != "" {
+		t.Errorf("artifact headings differ (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"file.html-0", "file.html-1", "fallback.html-2"}, iframeIDs); diff != "" {
+		t.Errorf("iframe IDs differ (-want +got):\n%s", diff)
+	}
+}
+
 func TestRenderBodyEscapesDocumentDetails(t *testing.T) {
 	artifact := &FakeArtifact{
-		path: "https://s3.internal/bucket/file.html",
+		path: "file.html",
 		content: []byte(`<head><title>&lt;b&gt; &amp; &quot;quoted&quot;</title>
 <meta name="description" content="Keep &lt; &amp; &quot;quoted&quot;"></head>`),
 	}

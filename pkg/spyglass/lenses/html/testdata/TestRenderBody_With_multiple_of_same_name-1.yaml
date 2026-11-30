@@ -21,7 +21,7 @@ window.addEventListener(&#34;load&#34;, function(){
     var config = { attributes: true, childList: true, characterData: true, subtree:true}; // PT2
     observer.observe(window.document, config);                                            // PT3
 });
-&lt;/script&gt;&lt;div id=&#34;wrapper&#34;&gt;&lt;head&gt;&lt;title&gt;File 2&lt;/title&gt;&lt;body&gt;&lt;/body&gt;&lt;/div&gt;" title="file.html" sandbox="allow-scripts allow-popups allow-same-origin" id="file.html-0" width="100%" scrolling="no"></iframe>
+&lt;/script&gt;&lt;div id=&#34;wrapper&#34;&gt;&lt;head&gt;&lt;title&gt;File 2&lt;/title&gt;&lt;body&gt;&lt;/body&gt;&lt;/div&gt;" title="file.html" sandbox="allow-scripts allow-popups" id="file.html-0" width="100%" scrolling="no"></iframe>
       </td>
     </tr>
     

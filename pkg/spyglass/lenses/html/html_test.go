@@ -216,6 +216,29 @@ func TestRenderBodyNamesArtifacts(t *testing.T) {
 	}
 }
 
+func TestRenderBodySandbox(t *testing.T) {
+	body := (Lens{}).Body([]api.Artifact{&FakeArtifact{path: "file.html"}}, ".", "", nil, config.Spyglass{})
+	page, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("failed to parse body: %v", err)
+	}
+	for node := range page.Descendants() {
+		if node.Type != html.ElementNode || node.Data != "iframe" {
+			continue
+		}
+		for _, attr := range node.Attr {
+			if attr.Key == "sandbox" {
+				if want := "allow-scripts allow-popups"; attr.Val != want {
+					t.Errorf("iframe sandbox = %q, want %q", attr.Val, want)
+				}
+				return
+			}
+		}
+		t.Fatal("missing iframe sandbox attribute")
+	}
+	t.Fatal("missing artifact iframe")
+}
+
 func TestRenderBodyEscapesDocumentDetails(t *testing.T) {
 	artifact := &FakeArtifact{
 		path: "file.html",

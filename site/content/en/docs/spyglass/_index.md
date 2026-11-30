@@ -78,6 +78,9 @@ The following lenses are available:
 - `podinfo`: displays info about ProwJob pods including the events and details about containers and volumes. The [`gcsk8sreporter` Crier reporter](https://github.com/kubernetes/test-infra/tree/b6180c95b3383919711cfc97436a2d082281d284/prow/crier/reporters/gcs/kubernetes) must be enabled to upload the required `podinfo.json` file.
 - `coverage`: displays go coverage content
 - `restcoverage`: displays REST API statistics
+- `html`: displays HTML artifacts in a sandboxed iframe with an opaque origin. Inline scripts can run,
+  and images and stylesheets can load. Artifact scripts cannot access `localStorage` or `document.cookie`.
+  Relative `fetch()` and `XMLHttpRequest` requests require the server to allow cross-origin access via CORS.
 
 #### Example Configuration
 

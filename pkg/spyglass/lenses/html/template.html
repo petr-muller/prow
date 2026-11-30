@@ -13,7 +13,7 @@
     {{/* Do _not_ hide this by default, that will break inner javascript that dynamically resizes. Hiding post-render is ok, so we hide on first resize request */}}
     <tr class="initial" id="{{.ID}}-tr">
       <td colspan="2" style="border: 0px; padding: 0px;">
-        <iframe srcdoc="{{range $i, $part := .SrcdocParts}}{{if $i}}&#13;{{end}}{{$part}}{{end}}" title="{{.Filename}}" sandbox="allow-scripts allow-popups allow-same-origin" id="{{.ID}}" width="100%" scrolling="no"></iframe>
+        {{/* Give artifact scripts an opaque origin while allowing height updates via postMessage. */}}<iframe srcdoc="{{range $i, $part := .SrcdocParts}}{{if $i}}&#13;{{end}}{{$part}}{{end}}" title="{{.Filename}}" sandbox="allow-scripts allow-popups" id="{{.ID}}" width="100%" scrolling="no"></iframe>
       </td>
     </tr>
     {{end}}

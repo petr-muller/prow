@@ -8,7 +8,7 @@
     
     <tr class="initial" id="file.html-0-tr">
       <td colspan="2" style="border: 0px; padding: 0px;">
-        <iframe srcdoc="&lt;div id=&#34;wrapper&#34;&gt;&lt;head&gt;&lt;title&gt;Custom Title&lt;/title&gt;&lt;body&gt;Hello world!&lt;/body&gt;&lt;/div&gt;&lt;script type=&#34;text/javascript&#34;&gt;
+        <iframe srcdoc="&lt;script type=&#34;text/javascript&#34;&gt;
 window.addEventListener(&#34;load&#34;, function(){
     if(window.self === window.top) return; // if w.self === w.top, we are not in an iframe
     send_height_to_parent_function = function(){
@@ -21,7 +21,7 @@ window.addEventListener(&#34;load&#34;, function(){
     var config = { attributes: true, childList: true, characterData: true, subtree:true}; // PT2
     observer.observe(window.document, config);                                            // PT3
 });
-&lt;/script&gt;" title="file.html" sandbox="allow-scripts allow-popups allow-same-origin" id="file.html-0" width="100%" scrolling="no"></iframe>
+&lt;/script&gt;&lt;div id=&#34;wrapper&#34;&gt;&lt;head&gt;&lt;title&gt;Custom Title&lt;/title&gt;&lt;body&gt;Hello world!&lt;/body&gt;&lt;/div&gt;" title="file.html" sandbox="allow-scripts allow-popups allow-same-origin" id="file.html-0" width="100%" scrolling="no"></iframe>
       </td>
     </tr>
     

@@ -167,9 +167,10 @@ func extractDocumentDetails(name string, id int, content []byte) document {
 // of the iframe. Iframe height can only be set as an absolute value and CORS doesn't allow the container to
 // query the iframe.
 func injectHeightNotifier(content string, id string) string {
-	// Encode the ID as a JavaScript string literal.
+	// Encode the ID as a JavaScript string literal. Put the script first so an
+	// unterminated comment or script in the artifact cannot consume it.
 	idJSON, _ := json.Marshal(id)
-	return `<div id="wrapper">` + content + fmt.Sprintf(`</div><script type="text/javascript">
+	notifier := fmt.Sprintf(`<script type="text/javascript">
 window.addEventListener("load", function(){
     if(window.self === window.top) return; // if w.self === w.top, we are not in an iframe
     send_height_to_parent_function = function(){
@@ -183,4 +184,5 @@ window.addEventListener("load", function(){
     observer.observe(window.document, config);                                            // PT3
 });
 </script>`, idJSON)
+	return notifier + `<div id="wrapper">` + content + `</div>`
 }

@@ -39,6 +39,7 @@ import (
 	gerritsource "sigs.k8s.io/prow/pkg/gerrit/source"
 	"sigs.k8s.io/prow/pkg/io/providers"
 	"sigs.k8s.io/prow/pkg/tide"
+	"sigs.k8s.io/prow/pkg/tide/history"
 
 	"github.com/NYTimes/gziphandler"
 	"github.com/gorilla/sessions"
@@ -549,11 +550,9 @@ func prodOnlyMain(cfg config.Getter, pluginAgent *plugins.ConfigAgent, authCfgGe
 			tenantIDs:  sets.New[string](o.tenantIDs.Strings()...),
 			cfg:        cfg,
 		}
-		go func() {
-			ta.start()
-			mux.Handle("/tide.js", gziphandler.GzipHandler(handleTidePools(cfg, ta, logrus.WithField("handler", "/tide.js"))))
-			mux.Handle("/tide-history.js", gziphandler.GzipHandler(handleTideHistory(ta, logrus.WithField("handler", "/tide-history.js"))))
-		}()
+		mux.Handle("/tide.js", gziphandler.GzipHandler(handleTidePools(cfg, ta, logrus.WithField("handler", "/tide.js"))))
+		mux.Handle("/tide-history.js", gziphandler.GzipHandler(handleTideHistory(ta, logrus.WithField("handler", "/tide-history.js"))))
+		go ta.start()
 	}
 
 	secure := !o.allowInsecure
@@ -1345,7 +1344,7 @@ func handleTidePools(cfg config.Getter, ta *tideAgent, log *logrus.Entry) http.H
 		pools := ta.pools
 		ta.Unlock()
 
-		var poolsForDeck []tide.PoolForDeck
+		poolsForDeck := make([]tide.PoolForDeck, 0, len(pools))
 		for _, pool := range pools {
 			poolsForDeck = append(poolsForDeck, *tide.PoolToPoolForDeck(&pool))
 		}
@@ -1368,11 +1367,14 @@ func handleTideHistory(ta *tideAgent, log *logrus.Entry) http.HandlerFunc {
 		setHeadersNoCaching(w)
 
 		ta.Lock()
-		history := ta.history
+		records := ta.history
 		ta.Unlock()
+		if records == nil {
+			records = map[string][]history.Record{}
+		}
 
 		payload := tideHistory{
-			History: history,
+			History: records,
 		}
 		pd, err := json.Marshal(payload)
 		if err != nil {

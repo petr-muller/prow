@@ -30,9 +30,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +45,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/diff"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/apimachinery/pkg/util/wait"
 	ctrlruntimeclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -661,6 +664,126 @@ type fakeAuthenticatedUserIdentifier struct {
 
 func (a *fakeAuthenticatedUserIdentifier) LoginForRequester(requester, token string) (string, error) {
 	return a.login, nil
+}
+
+func TestTideFeedsDuringStartup(t *testing.T) {
+	poolsRequested := make(chan struct{}, 1)
+	blocked, releaseTide := context.WithCancel(t.Context())
+	defer releaseTide()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			poolsRequested <- struct{}{}
+			<-blocked.Done()
+			fmt.Fprint(w, `[{"Org":"o","Repo":"r","Branch":"main"}]`)
+		case "/history":
+			fmt.Fprint(w, `{"o/r:main":[{"action":"MERGE"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(kubeconfig, []byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: http://127.0.0.1:1
+contexts:
+- name: test
+  context:
+    cluster: test
+current-context: test
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	o := gatherOptions(flag.NewFlagSet(t.Name(), flag.PanicOnError), "--kubeconfig="+kubeconfig,
+		"--tide-url="+upstream.URL, "--template-files-location=template")
+	c := &config.Config{ProwConfig: config.ProwConfig{
+		Deck: config.Deck{TideUpdatePeriod: &metav1.Duration{Duration: time.Hour}},
+	}}
+	cfg := func() *config.Config { return c }
+	mux := http.NewServeMux()
+	mux.Handle("/command-help", handleSimpleTemplate(o, cfg, "command-help.html", nil))
+	ready := make(chan *http.ServeMux, 1)
+	go func() { ready <- prodOnlyMain(cfg, nil, nil, nil, o, mux) }()
+
+	startup, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var deckMux *http.ServeMux
+	select {
+	case deckMux = <-ready:
+	case <-startup.Done():
+		t.Fatal("Deck mux setup blocked on Tide")
+	}
+	select {
+	case <-poolsRequested:
+	case <-startup.Done():
+		t.Fatal("Deck did not request Tide pools")
+	}
+
+	get := func(path string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		deckMux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		return response
+	}
+	if page := get("/command-help"); page.Code != http.StatusOK {
+		t.Errorf("GET /command-help: HTTP %d, want %d", page.Code, http.StatusOK)
+	}
+	readFeed := func(path, contentType string, dest any) error {
+		response := get(path)
+		if response.Code != http.StatusOK {
+			return fmt.Errorf("GET %s: HTTP %d, want %d", path, response.Code, http.StatusOK)
+		}
+		if got := response.Header().Get("Content-Type"); got != contentType {
+			return fmt.Errorf("GET %s: Content-Type %q, want %q", path, got, contentType)
+		}
+		body := response.Body.String()
+		if contentType == "application/javascript" {
+			payload, found := strings.CutPrefix(body, "var tideData = ")
+			if !found || !strings.HasSuffix(payload, ";") {
+				return fmt.Errorf("GET %s: invalid tideData assignment %q", path, body)
+			}
+			body = strings.TrimSuffix(payload, ";")
+		}
+		if err := json.Unmarshal([]byte(body), dest); err != nil {
+			return fmt.Errorf("GET %s: decoding payload: %w", path, err)
+		}
+		return nil
+	}
+	checkFeeds := func(wantPools []tide.PoolForDeck, wantHistory map[string][]history.Record) error {
+		var pools tidePools
+		var hist tideHistory
+		if err := errors.Join(
+			readFeed("/tide.js?var=tideData", "application/javascript", &pools),
+			readFeed("/tide-history.js", "application/json", &hist),
+		); err != nil {
+			return err
+		}
+		if diff := cmp.Diff(wantPools, pools.Pools); diff != "" {
+			return fmt.Errorf("Tide pools mismatch (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff(wantHistory, hist.History); diff != "" {
+			return fmt.Errorf("Tide history mismatch (-want +got):\n%s", diff)
+		}
+		return nil
+	}
+	if err := checkFeeds([]tide.PoolForDeck{}, map[string][]history.Record{}); err != nil {
+		t.Fatalf("while Tide is blocked: %v", err)
+	}
+
+	releaseTide()
+	wantPools := []tide.PoolForDeck{{Org: "o", Repo: "r", Branch: "main"}}
+	wantHistory := map[string][]history.Record{"o/r:main": {{Action: "MERGE"}}}
+	var feedErr error
+	if err := wait.PollUntilContextTimeout(t.Context(), 10*time.Millisecond, 5*time.Second, true, func(context.Context) (bool, error) {
+		feedErr = checkFeeds(wantPools, wantHistory)
+		return feedErr == nil, nil
+	}); err != nil {
+		t.Fatalf("after releasing Tide: %v", feedErr)
+	}
 }
 
 func TestTide(t *testing.T) {

@@ -2,6 +2,7 @@ import {Pull} from "../api/prow";
 
 export interface HistoryData {
   History: {[key: string]: Record[]};
+  Loading?: boolean;
 }
 
 export interface Record {

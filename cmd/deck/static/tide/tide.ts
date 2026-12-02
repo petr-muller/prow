@@ -1,5 +1,6 @@
 import {PullRequest, TideData, TidePool} from '../api/tide';
 import {tidehistory, tooltip} from '../common/common';
+import {waitForTideFeed} from '../common/tide';
 
 declare const tideData: TideData;
 
@@ -8,7 +9,12 @@ window.onload = (): void => {
   const infoH4 = infoDiv.getElementsByTagName("h4")[0]!;
   infoH4.addEventListener("click", infoToggle(infoDiv.getElementsByTagName("span")[0]), true);
 
-  redraw();
+  if (typeof tideData !== "undefined") {
+    redraw(tideData);
+    if (tideData.Loading) {
+      void waitForTideFeed("/tide.js", tideData).then(redraw);
+    }
+  }
 };
 
 function infoToggle(toToggle: HTMLElement): (event: Event) => void {
@@ -23,9 +29,9 @@ function infoToggle(toToggle: HTMLElement): (event: Event) => void {
   };
 }
 
-function redraw(): void {
-  redrawQueries();
-  redrawPools();
+function redraw(data: TideData): void {
+  redrawQueries(data);
+  redrawPools(data);
 }
 
 function createLink(href: string, text: string): HTMLAnchorElement {
@@ -106,18 +112,18 @@ function fillDetail(data: string | string[] | undefined, type: string, connector
   }
 }
 
-function redrawQueries(): void {
+function redrawQueries(data: TideData): void {
   const queries = document.getElementById("queries")!;
   while (queries.firstChild) {
     queries.removeChild(queries.firstChild);
   }
 
-  if (!tideData.Queries) {
+  if (!data.Queries) {
     return;
   }
-  for (let i = 0; i < tideData.Queries.length; i++) {
-    const query = tideData.Queries[i];
-    const tideQuery = tideData.TideQueries[i];
+  for (let i = 0; i < data.Queries.length; i++) {
+    const query = data.Queries[i];
+    const tideQuery = data.TideQueries[i];
 
     // create list entry for the query, all details will be within this element
     const li = document.createElement("li");
@@ -204,16 +210,16 @@ function redrawQueries(): void {
   }
 }
 
-function redrawPools(): void {
+function redrawPools(data: TideData): void {
   const pools = document.getElementById("pools")!.getElementsByTagName("tbody")[0];
   while (pools.firstChild) {
     pools.removeChild(pools.firstChild);
   }
 
-  if (!tideData.Pools) {
+  if (!data.Pools) {
     return;
   }
-  for (const pool of tideData.Pools) {
+  for (const pool of data.Pools) {
     const r = document.createElement("tr");
 
     r.appendChild(createHistoryCell(pool));

@@ -1352,6 +1352,7 @@ func handleTidePools(cfg config.Getter, ta *tideAgent, log *logrus.Entry) http.H
 			Queries:     queries,
 			TideQueries: queryConfigs,
 			Pools:       poolsForDeck,
+			Loading:     pools == nil,
 		}
 		pd, err := json.Marshal(payload)
 		if err != nil {
@@ -1369,12 +1370,13 @@ func handleTideHistory(ta *tideAgent, log *logrus.Entry) http.HandlerFunc {
 		ta.Lock()
 		records := ta.history
 		ta.Unlock()
-		if records == nil {
-			records = map[string][]history.Record{}
-		}
 
 		payload := tideHistory{
 			History: records,
+			Loading: records == nil,
+		}
+		if payload.Loading {
+			payload.History = map[string][]history.Record{}
 		}
 		pd, err := json.Marshal(payload)
 		if err != nil {

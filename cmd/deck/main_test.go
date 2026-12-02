@@ -753,7 +753,7 @@ current-context: test
 		}
 		return nil
 	}
-	checkFeeds := func(wantPools []tide.PoolForDeck, wantHistory map[string][]history.Record) error {
+	checkFeeds := func(wantPools []tide.PoolForDeck, wantHistory map[string][]history.Record, wantLoading bool) error {
 		var pools tidePools
 		var hist tideHistory
 		if err := errors.Join(
@@ -761,6 +761,9 @@ current-context: test
 			readFeed("/tide-history.js", "application/json", &hist),
 		); err != nil {
 			return err
+		}
+		if pools.Loading != wantLoading || hist.Loading != wantLoading {
+			return fmt.Errorf("loading flags were pools=%t and history=%t, want both %t", pools.Loading, hist.Loading, wantLoading)
 		}
 		if diff := cmp.Diff(wantPools, pools.Pools); diff != "" {
 			return fmt.Errorf("Tide pools mismatch (-want +got):\n%s", diff)
@@ -770,7 +773,7 @@ current-context: test
 		}
 		return nil
 	}
-	if err := checkFeeds([]tide.PoolForDeck{}, map[string][]history.Record{}); err != nil {
+	if err := checkFeeds([]tide.PoolForDeck{}, map[string][]history.Record{}, true); err != nil {
 		t.Fatalf("while Tide is blocked: %v", err)
 	}
 
@@ -779,7 +782,7 @@ current-context: test
 	wantHistory := map[string][]history.Record{"o/r:main": {{Action: "MERGE"}}}
 	var feedErr error
 	if err := wait.PollUntilContextTimeout(t.Context(), 10*time.Millisecond, 5*time.Second, true, func(context.Context) (bool, error) {
-		feedErr = checkFeeds(wantPools, wantHistory)
+		feedErr = checkFeeds(wantPools, wantHistory, false)
 		return feedErr == nil, nil
 	}); err != nil {
 		t.Fatalf("after releasing Tide: %v", feedErr)

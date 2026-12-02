@@ -2,9 +2,11 @@ import moment from "moment";
 import {ProwJobState} from "../api/prow";
 import {HistoryData, Record} from "../api/tide-history";
 import {cell} from "../common/common";
+import {waitForTideFeed} from "../common/tide";
 import {getParameterByName} from "../common/urls";
 
 declare const tideHistory: HistoryData;
+let historyRecords: HistoryData["History"] = {};
 
 const recordDisplayLimit = 500;
 
@@ -45,8 +47,7 @@ function optionsForRepoBranch(repo: string, branch: string): Options {
     states: {},
   };
 
-  const hist: {[key: string]: Record[]} = typeof tideHistory !== 'undefined' ? tideHistory.History : {};
-  const poolKeys = Object.keys(hist);
+  const poolKeys = Object.keys(historyRecords);
   for (const poolKey of poolKeys) {
     const [recRepo, recBranch] = repoBranchFromPoolKey(poolKey);
     if (recRepo === "") {
@@ -57,7 +58,7 @@ function optionsForRepoBranch(repo: string, branch: string): Options {
     if (!repo || repo === recRepo) {
       opts.branchs[recBranch] = true;
       if (!branch || branch === recBranch) {
-        const recs = hist[poolKey];
+        const recs = historyRecords[poolKey];
         for (const rec of recs) {
           opts.actions[rec.action] = true;
           opts.states[errorState(rec.err)] = true;
@@ -114,6 +115,13 @@ window.onload = (): void => {
     main.scrollTop = 0;
   };
 
+  const initial: HistoryData = typeof tideHistory === "undefined" ? {History: {}} : tideHistory;
+  void waitForTideFeed("/tide-history.js", initial).then(initializeHistory);
+};
+
+function initializeHistory(data: HistoryData): void {
+  historyRecords = data.History || {};
+
   // Register selection on change functions
   const filterBox = document.getElementById("filter-box")!;
   const options = filterBox.querySelectorAll("select")!;
@@ -126,7 +134,7 @@ window.onload = (): void => {
   // set dropdown based on options from query string
   redrawOptions(optionsForRepoBranch("", ""));
   redraw();
-};
+}
 
 function addOptions(options: string[], selectID: string): string | undefined {
   const sel = document.getElementById(selectID)! as HTMLSelectElement;
@@ -185,8 +193,7 @@ function redraw(): void {
   redrawOptions(opts);
 
   let filteredRecs: FilteredRecord[] = [];
-  const hist: {[key: string]: Record[]} = typeof tideHistory !== 'undefined' ? tideHistory.History : {};
-  const poolKeys = Object.keys(hist);
+  const poolKeys = Object.keys(historyRecords);
   for (const poolKey of poolKeys) {
     const [repo, branch] = repoBranchFromPoolKey(poolKey);
     if (repo === "") {
@@ -200,7 +207,7 @@ function redraw(): void {
       continue;
     }
 
-    const recs = hist[poolKey];
+    const recs = historyRecords[poolKey];
     for (const rec of recs) {
       if (!equalSelected(actionSel, rec.action)) {
         continue;

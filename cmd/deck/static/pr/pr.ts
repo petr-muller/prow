@@ -5,6 +5,7 @@ import {Label, PullRequest, UserData} from '../api/pr';
 import {ProwJob, ProwJobList, ProwJobState} from '../api/prow';
 import {Blocker, TideData, TidePool, TideQuery as ITideQuery} from '../api/tide';
 import {getCookieByName, tidehistory} from '../common/common';
+import {waitForTideFeed} from '../common/tide';
 import {parseQuery, relativeURL} from "../common/urls";
 
 declare const tideData: TideData;
@@ -145,13 +146,17 @@ function getPRQuery(q: string): string {
 /**
  * Redraw the page
  */
-function redraw(prData: UserData): void {
+function redraw(prData: UserData, data: TideData | undefined): void {
   const mainContainer = document.querySelector("#pr-container")!;
-  while (mainContainer.firstChild) {
-    mainContainer.removeChild(mainContainer.firstChild);
+  const searchCard = mainContainer.querySelector("#search-card");
+  while (mainContainer.lastChild && mainContainer.lastChild !== searchCard) {
+    mainContainer.removeChild(mainContainer.lastChild);
   }
   if (prData && prData.Login) {
-    loadPrStatus(prData);
+    if (!searchCard) {
+      mainContainer.appendChild(createSearchCard());
+    }
+    loadPrStatus(prData, data);
   } else {
     forceGitHubLogin();
   }
@@ -216,9 +221,9 @@ function createMergeBlockingIssueAlert(tidePool: TidePool, blockers: Blocker[]):
 /**
  * Displays any status alerts, e.g: tide pool blocking issues.
  */
-function showAlerts(): void {
+function showAlerts(data: TideData | undefined): void {
   const alertContainer = document.querySelector("#alert-container")!;
-  const tidePools = tideData.Pools ? tideData.Pools : [];
+  const tidePools = data?.Pools || [];
   for (const pool of tidePools) {
     const blockers = pool.Blockers ? pool.Blockers : [];
     if (blockers.length > 0) {
@@ -243,16 +248,27 @@ window.onload = () => {
     const searchQuery = `is:pr state:open author:${  login}`;
     window.location.search = `?query=${  encodeURIComponent(searchQuery)}`;
   }
+  let currentTideData = typeof tideData !== "undefined" ? tideData : undefined;
+  let prData: UserData | undefined;
   const request = createXMLHTTPRequest((r) => {
-    const prData = JSON.parse(r.responseText) as UserData;
-    redraw(prData);
+    prData = JSON.parse(r.responseText) as UserData;
+    redraw(prData, currentTideData);
     loadProgress(false);
   }, () => {
     loadProgress(false);
     const mainContainer = document.querySelector("#pr-container")!;
     mainContainer.appendChild(createMessage("Something wrongs! We could not fulfill your request"));
   });
-  showAlerts();
+  showAlerts(currentTideData);
+  if (currentTideData?.Loading) {
+    void waitForTideFeed("/tide.js", currentTideData).then((data) => {
+      currentTideData = data;
+      showAlerts(data);
+      if (prData?.Login) {
+        redraw(prData, data);
+      }
+    });
+  }
   loadProgress(true);
   request.send(`query=${  onLoadQuery()}`);
 };
@@ -381,16 +397,13 @@ function getFullPRContext(builds: ProwJob[], contexts: Context[]): UnifiedContex
 /**
  * Loads Pr Status
  */
-function loadPrStatus(prData: UserData): void {
+function loadPrStatus(prData: UserData, data: TideData | undefined): void {
   const tideQueries: TideQuery[] = [];
-  if (tideData.TideQueries) {
-    for (const query of tideData.TideQueries) {
-      tideQueries.push(new TideQuery(query));
-    }
+  for (const query of data?.TideQueries || []) {
+    tideQueries.push(new TideQuery(query));
   }
 
   const container = document.querySelector("#pr-container")!;
-  container.appendChild(createSearchCard());
   if (!prData.PullRequestsWithContexts || prData.PullRequestsWithContexts.length === 0) {
     const msg = createMessage("No open PRs found", "");
     container.appendChild(msg);
@@ -432,7 +445,7 @@ function loadPrStatus(prData: UserData): void {
         validQueries.push(query);
       }
     }
-    container.appendChild(createPRCard(pr, contexts, closestMatchingQueries(pr, validQueries), tideData.Pools));
+    container.appendChild(createPRCard(pr, contexts, closestMatchingQueries(pr, validQueries), data?.Pools));
   }
 }
 

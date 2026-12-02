@@ -37,10 +37,12 @@ type tidePools struct {
 	Queries     []string
 	TideQueries []config.TideQuery
 	Pools       []tide.PoolForDeck
+	Loading     bool `json:",omitempty"`
 }
 
 type tideHistory struct {
 	History map[string][]history.Record
+	Loading bool `json:",omitempty"`
 }
 
 type tideAgent struct {

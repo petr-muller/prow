@@ -45,4 +45,5 @@ export interface TideData {
   Queries: string[];
   TideQueries: TideQuery[];
   Pools: TidePool[];
+  Loading?: boolean;
 }

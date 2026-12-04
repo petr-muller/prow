@@ -316,6 +316,37 @@ func makeFakeRepoWithCommit(clients localgit.Clients, t *testing.T) (*localgit.L
 	return lg, c
 }
 
+func TestParseComment(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want cherrypickCommands
+	}{
+		{
+			name: "command with trailing spaces only",
+			body: "Review text\n/cherrypick   ",
+			want: cherrypickCommands{},
+		},
+		{
+			name: "bare command followed by a blank line and text",
+			body: "/cherrypick\n\nReview text",
+			want: cherrypickCommands{},
+		},
+		{
+			name: "valid command",
+			body: "/cherrypick release-1",
+			want: cherrypickCommands{"release-1": {}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseComment(github.IssueComment{Body: tc.body})
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("parseComment() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestCherryPickICV2(t *testing.T) {
 	t.Parallel()
 	testCherryPickIC(localgit.NewV2, t)

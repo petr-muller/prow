@@ -42,7 +42,7 @@ import (
 const pluginName = "cherrypick"
 const defaultLabelPrefix = "cherrypick/"
 
-var cherryPickRe = regexp.MustCompile(`(?m)^(?:/cherrypick|/cherry-pick)\s+(.+)$`)
+var cherryPickRe = regexp.MustCompile(`(?m)^(?:/cherrypick|/cherry-pick)[ \t]+(.+)$`)
 var releaseNoteRe = regexp.MustCompile(`(?s)(?:Release note\*\*:\s*(?:<!--[^<>]*-->\s*)?` + "```(?:release-note)?|```release-note)(.+?)```")
 var titleTargetBranchIndicatorTemplate = `[%s] `
 
@@ -357,6 +357,9 @@ func parseComment(comment github.IssueComment) cherrypickCommands {
 
 	for _, match := range cherryPickRe.FindAllStringSubmatch(comment.Body, -1) {
 		targetBranches := strings.Fields(match[1])
+		if len(targetBranches) == 0 {
+			continue
+		}
 		targetBranch := targetBranches[0]
 
 		cmds[targetBranch] = targetBranches[1:]

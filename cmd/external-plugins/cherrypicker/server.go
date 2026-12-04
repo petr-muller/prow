@@ -41,6 +41,7 @@ import (
 
 const pluginName = "cherrypick"
 const defaultLabelPrefix = "cherrypick/"
+const centralCherryPickBranchPrefix = "prow/"
 
 var cherryPickRe = regexp.MustCompile(`(?m)^(?:/cherrypick|/cherry-pick)\s+(.+)$`)
 var releaseNoteRe = regexp.MustCompile(`(?s)(?:Release note\*\*:\s*(?:<!--[^<>]*-->\s*)?` + "```(?:release-note)?|```release-note)(.+?)```")
@@ -65,6 +66,7 @@ type githubClient interface {
 	ListIssueEvents(org, repo string, number int) ([]github.ListedIssueEvent, error)
 	GetIssueLabels(org, repo string, number int) ([]github.Label, error)
 	ListOrgMembers(org, role string) ([]github.TeamMember, error)
+	UsesAppAuth() bool
 }
 
 // HelpProvider construct the pluginhelp.PluginHelp for this plugin.
@@ -582,7 +584,13 @@ func (s *Server) isBot(u github.User) bool {
 	return s.botUser != nil && github.NormLogin(u.Login) == github.NormLogin(s.botUser.Login)
 }
 
-var cherryPickBranchFmt = "cherry-pick-%d-to-%s"
+func cherryPickBranch(num int, targetBranch string, central bool) string {
+	branch := fmt.Sprintf("cherry-pick-%d-to-%s", num, targetBranch)
+	if central {
+		return centralCherryPickBranchPrefix + branch
+	}
+	return branch
+}
 
 func (s *Server) handle(logger logrus.FieldLogger, requester string, comment *github.IssueComment, org, repo, targetBranch, baseBranch string, chainBranches []string, title, body string, num int) error {
 	var lock *sync.Mutex
@@ -607,6 +615,10 @@ func (s *Server) handle(logger logrus.FieldLogger, requester string, comment *gi
 		return s.createComment(logger, org, repo, num, comment, resp)
 	}
 
+	_, central := p.(*centralPusher)
+	newBranch := cherryPickBranch(num, targetBranch, central)
+	logger = logger.WithField("cherry_pick_branch", newBranch)
+
 	if s.pusher != nil {
 		p = s.pusher
 	}
@@ -629,6 +641,22 @@ func (s *Server) handle(logger logrus.FieldLogger, requester string, comment *gi
 	}
 	logger.WithField("duration", time.Since(startClone)).Info("Cloned and checked out target branch.")
 
+	// BranchExists only checks the source repo. A fork PR can exist even if
+	// its head branch is absent from the source repo.
+	if !central || r.BranchExists(newBranch) {
+		prs, err := s.ghc.GetPullRequests(org, repo)
+		if err != nil {
+			return fmt.Errorf("failed to get pull requests for %s/%s: %w", org, repo, err)
+		}
+		for _, pr := range prs {
+			if pr.Head.Ref == newBranch && pr.Head.Repo.Owner.Login == pushOrg {
+				logger.WithField("preexisting_cherrypick", pr.HTMLURL).Info("PR already has cherrypick")
+				resp := fmt.Sprintf("Looks like #%d has already been cherry picked in %s", num, pr.HTMLURL)
+				return s.createComment(logger, org, repo, num, comment, resp)
+			}
+		}
+	}
+
 	// Fetch the patch from GitHub
 	localPath, err := s.getPatch(org, repo, targetBranch, num)
 	if err != nil {
@@ -645,25 +673,6 @@ func (s *Server) handle(logger logrus.FieldLogger, requester string, comment *gi
 	}
 	if err := r.Config("user.email", email); err != nil {
 		return fmt.Errorf("failed to configure git email: %w", err)
-	}
-
-	// New branch for the cherry-pick.
-	newBranch := fmt.Sprintf(cherryPickBranchFmt, num, targetBranch)
-
-	// Check if that branch already exists, which means there is already a PR for that cherry-pick.
-	if r.BranchExists(newBranch) {
-		// Find the PR and link to it.
-		prs, err := s.ghc.GetPullRequests(org, repo)
-		if err != nil {
-			return fmt.Errorf("failed to get pullrequests for %s/%s: %w", org, repo, err)
-		}
-		for _, pr := range prs {
-			if pr.Head.Ref == fmt.Sprintf("%s:%s", s.botUser.Login, newBranch) {
-				logger.WithField("preexisting_cherrypick", pr.HTMLURL).Info("PR already has cherrypick")
-				resp := fmt.Sprintf("Looks like #%d has already been cherry picked in %s", num, pr.HTMLURL)
-				return s.createComment(logger, org, repo, num, comment, resp)
-			}
-		}
 	}
 
 	// Create the branch for the cherry-pick.
@@ -715,9 +724,9 @@ func (s *Server) handle(logger logrus.FieldLogger, requester string, comment *gi
 		cherryPickBody = cherrypicker.CreateCherrypickBody(num, "", releaseNoteFromParentPR(body), chainBranches, kindLabels)
 	}
 
-	head := fmt.Sprintf("%s:%s", pushOrg, newBranch)
-	if pushOrg == org {
-		head = newBranch
+	head := newBranch
+	if !central {
+		head = fmt.Sprintf("%s:%s", pushOrg, newBranch)
 	}
 
 	createdNum, err := s.ghc.CreatePullRequest(org, repo, title, cherryPickBody, head, targetBranch, true)
@@ -796,6 +805,10 @@ func (s *Server) createIssue(l logrus.FieldLogger, org, repo, title, body string
 }
 
 func (s *Server) getPusherAndOrg(l logrus.FieldLogger, org, repo string) (pusher, string, error) {
+	if s.ghc.UsesAppAuth() {
+		return &centralPusher{}, org, nil
+	}
+
 	// fork repo if it doesn't exist
 	forkName, err := s.ghc.EnsureFork(s.botUser.Login, org, repo)
 	if err != nil && !github.IsForbidden(err) {

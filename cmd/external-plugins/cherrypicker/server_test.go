@@ -42,20 +42,22 @@ var (
 
 type fghc struct {
 	sync.Mutex
-	pr       *github.PullRequest
-	isMember bool
+	pr          *github.PullRequest
+	isMember    bool
+	usesAppAuth bool
 	// per-user override of isMember
 	members map[string]bool
 
-	diff       []byte
-	patch      []byte
-	comments   []string
-	prs        []github.PullRequest
-	prComments []github.IssueComment
-	prLabels   []github.Label
-	prEvents   []github.ListedIssueEvent
-	orgMembers []github.TeamMember
-	issues     []github.Issue
+	diff           []byte
+	patch          []byte
+	comments       []string
+	prs            []github.PullRequest
+	createdPRHeads []string
+	prComments     []github.IssueComment
+	prLabels       []github.Label
+	prEvents       []github.ListedIssueEvent
+	orgMembers     []github.TeamMember
+	issues         []github.Issue
 }
 
 func (f *fghc) AddLabel(org, repo string, number int, label string) error {
@@ -144,6 +146,10 @@ func (f *fghc) EnsureFork(forkingUser, org, repo string) (string, error) {
 	return repo, nil
 }
 
+func (f *fghc) UsesAppAuth() bool {
+	return f.usesAppAuth
+}
+
 var expectedFmt = `title=%q body=%q head=%s base=%s labels=%v`
 
 func prToString(pr github.PullRequest) string {
@@ -151,7 +157,11 @@ func prToString(pr github.PullRequest) string {
 	for _, label := range pr.Labels {
 		labels = append(labels, label.Name)
 	}
-	return fmt.Sprintf(expectedFmt, pr.Title, pr.Body, pr.Head.Ref, pr.Base.Ref, labels)
+	head := pr.Head.Ref
+	if owner := pr.Head.Repo.Owner.Login; owner != pr.Base.Repo.Owner.Login {
+		head = owner + ":" + head
+	}
+	return fmt.Sprintf(expectedFmt, pr.Title, pr.Body, head, pr.Base.Ref, labels)
 }
 
 func (f *fghc) CreateIssue(org, repo, title, body string, milestone int, labels, assignees []string) (int, error) {
@@ -198,12 +208,18 @@ func (f *fghc) CreatePullRequest(org, repo, title, body, head, base string, canM
 		}
 	}
 	num++
+	f.createdPRHeads = append(f.createdPRHeads, head)
+	owner, branch, qualified := strings.Cut(head, ":")
+	if !qualified {
+		owner, branch = org, head
+	}
 	f.prs = append(f.prs, github.PullRequest{
-		Title:  title,
-		Body:   body,
-		Number: num,
-		Head:   github.PullRequestBranch{Ref: head},
-		Base:   github.PullRequestBranch{Ref: base},
+		Title:   title,
+		Body:    body,
+		Number:  num,
+		HTMLURL: fmt.Sprintf("https://github.com/%s/%s/pull/%d", org, repo, num),
+		Head:    github.PullRequestBranch{Ref: branch, Repo: github.Repo{Owner: github.User{Login: owner}, Name: repo}},
+		Base:    github.PullRequestBranch{Ref: base, Repo: github.Repo{Owner: github.User{Login: org}, Name: repo}},
 	})
 	return num, nil
 }
@@ -363,7 +379,7 @@ func testCherryPickIC(clients localgit.Clients, t *testing.T) {
 		expectedTitle := "[stage] This is a fix for X"
 		expectedBody := fmt.Sprintf("This is an automated cherry-pick of #%d\n\n/assign wiseguy\n\n```release-note\nUpdate the magic number from 42 to 49\n```\n\n/kind bug\n/kind cleanup", iNumber)
 		expectedBase := "stage"
-		expectedHead := fmt.Sprintf(botUser.Login+":"+cherryPickBranchFmt, iNumber, expectedBase)
+		expectedHead := fmt.Sprintf("%s:cherry-pick-%d-to-%s", botUser.Login, iNumber, expectedBase)
 		expectedLabels := []string{}
 		expected := fmt.Sprintf(expectedFmt, expectedTitle, expectedBody, expectedHead, expectedBase, expectedLabels)
 
@@ -563,10 +579,12 @@ func testCherryPickPR(clients localgit.Clients, t *testing.T) {
 				Title: "[release-1.5] This is a fix for Y",
 				Body:  fmt.Sprintf("This is an automated cherry-pick of #%d", prNumber),
 				Base: github.PullRequestBranch{
-					Ref: "release-1.5",
+					Ref:  "release-1.5",
+					Repo: github.Repo{Owner: github.User{Login: "foo"}, Name: "bar"},
 				},
 				Head: github.PullRequestBranch{
-					Ref: fmt.Sprintf("ci-robot:cherry-pick-%d-to-release-1.5", prNumber),
+					Ref:  fmt.Sprintf("cherry-pick-%d-to-release-1.5", prNumber),
+					Repo: github.Repo{Owner: github.User{Login: "ci-robot"}, Name: "bar"},
 				},
 			},
 		},
@@ -626,7 +644,7 @@ func testCherryPickPR(clients localgit.Clients, t *testing.T) {
 		if branch == "release-1.12" {
 			expectedBody = fmt.Sprintf("%s\n\n/cherrypick release-1.11 release-1.10 release-1.9", expectedBody)
 		}
-		expectedHead := fmt.Sprintf(botUser.Login+":"+cherryPickBranchFmt, prNumber, branch)
+		expectedHead := fmt.Sprintf("%s:cherry-pick-%d-to-%s", botUser.Login, prNumber, branch)
 		expectedLabels := s.labels
 		return fmt.Sprintf(expectedFmt, expectedTitle, expectedBody, expectedHead, branch, expectedLabels)
 	}
@@ -862,7 +880,7 @@ func testCherryPickOfCherryPickPR(clients localgit.Clients, t *testing.T) {
 	expectedFn := func(branch string) string {
 		expectedTitle := fmt.Sprintf("[%s] This is a fix for Y", branch)
 		expectedBody := fmt.Sprintf("This is an automated cherry-pick of #%d", prNumber)
-		expectedHead := fmt.Sprintf(botUser.Login+":"+cherryPickBranchFmt, prNumber, branch)
+		expectedHead := fmt.Sprintf("%s:cherry-pick-%d-to-%s", botUser.Login, prNumber, branch)
 		expectedLabels := s.labels
 		return fmt.Sprintf(expectedFmt, expectedTitle, expectedBody, expectedHead, branch, expectedLabels)
 	}
@@ -1039,7 +1057,7 @@ func testCherryPickPRWithLabels(clients localgit.Clients, t *testing.T) {
 					expectedFn := func(branch string) string {
 						expectedTitle := fmt.Sprintf("[%s] This is a fix for Y", branch)
 						expectedBody := fmt.Sprintf("This is an automated cherry-pick of #%d", prNumber)
-						expectedHead := fmt.Sprintf(botUser.Login+":"+cherryPickBranchFmt, prNumber, branch)
+						expectedHead := fmt.Sprintf("%s:cherry-pick-%d-to-%s", botUser.Login, prNumber, branch)
 						expectedLabels := s.labels
 						return fmt.Sprintf(expectedFmt, expectedTitle, expectedBody, expectedHead, branch, expectedLabels)
 					}
@@ -1297,17 +1315,12 @@ func TestGetPusherAndOrg(t *testing.T) {
 	botUser := &github.UserData{Login: "ci-robot", Email: "ci-robot@users.noreply.github.com"}
 
 	l := logrus.WithField("test", t.Name())
-	ghc := &fghc{}
-
-	s := &Server{
-		botUser: botUser,
-		ghc:     ghc,
-	}
 
 	testCases := []struct {
 		name        string
 		org         string
 		repo        string
+		usesAppAuth bool
 		expected    pusher
 		expectedOrg string
 		errors      bool
@@ -1346,9 +1359,18 @@ func TestGetPusherAndOrg(t *testing.T) {
 			expectedOrg: "whatever",
 			errors:      false,
 		},
+		{
+			name:        "GitHub App auth skips EnsureFork",
+			org:         "whatever",
+			repo:        "error",
+			usesAppAuth: true,
+			expected:    &centralPusher{},
+			expectedOrg: "whatever",
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			s := &Server{botUser: botUser, ghc: &fghc{usesAppAuth: tc.usesAppAuth}}
 			res, pushOrg, err := s.getPusherAndOrg(l, tc.org, tc.repo)
 			if tc.errors && err == nil {
 				t.Errorf("expected error, but did not get one")
@@ -1358,6 +1380,82 @@ func TestGetPusherAndOrg(t *testing.T) {
 			}
 			assert.Equal(t, tc.expected, res)
 			assert.Equal(t, tc.expectedOrg, pushOrg)
+		})
+	}
+}
+
+func TestCherryPickBranch(t *testing.T) {
+	assert.Equal(t, "cherry-pick-123-to-release-1.5", cherryPickBranch(123, "release-1.5", false))
+	assert.Equal(t, "prow/cherry-pick-123-to-release-1.5", cherryPickBranch(123, "release-1.5", true))
+}
+
+func TestHandleRepeatedCherryPick(t *testing.T) {
+	t.Parallel()
+	const org, repo, targetBranch, botLogin = "foo", "bar", "release-1.5", "ci-robot"
+	num := fakePR.GetPRNumber()
+	forkBranch := fmt.Sprintf("cherry-pick-%d-to-%s", num, targetBranch)
+	centralBranch := "prow/" + forkBranch
+	testCases := []struct {
+		name        string
+		usesAppAuth bool
+		pusher      pusher
+		branch      string
+		head        string
+		owner       string
+	}{
+		{name: "PAT fork", pusher: fakePusher{}, branch: forkBranch, head: botLogin + ":" + forkBranch, owner: botLogin},
+		{name: "GitHub App central push", usesAppAuth: true, branch: centralBranch, head: centralBranch, owner: org},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			lg, c := makeFakeRepoWithCommit(localgit.NewV2, t)
+			if err := lg.CheckoutNewBranch(org, repo, targetBranch); err != nil {
+				t.Fatalf("Creating target branch: %v", err)
+			}
+			ghc := &fghc{usesAppAuth: tc.usesAppAuth, patch: patch}
+			s := &Server{
+				ghc:     ghc,
+				gc:      c,
+				botUser: &github.UserData{Login: botLogin, Email: "ci-robot@users.noreply.github.com"},
+				pusher:  tc.pusher,
+			}
+			handle := func() {
+				t.Helper()
+				if err := s.handle(logrus.WithField("test", t.Name()), "requester", nil, org, repo, targetBranch, "master", nil, "Update magic number", "", num); err != nil {
+					t.Fatalf("Handling cherry-pick: %v", err)
+				}
+			}
+
+			handle()
+			if len(ghc.prs) != 1 {
+				t.Fatalf("Expected one backport PR, got %d (comments: %v)", len(ghc.prs), ghc.comments)
+			}
+			created := ghc.prs[0]
+			assert.Equal(t, []string{tc.head}, ghc.createdPRHeads)
+			assert.Equal(t, github.PullRequestBranch{Ref: targetBranch, Repo: github.Repo{Owner: github.User{Login: org}, Name: repo}}, created.Base)
+
+			parent, err := lg.RevParse(org, repo, "refs/heads/"+tc.branch+"^")
+			if tc.usesAppAuth {
+				if err != nil {
+					t.Fatalf("Expected branch %s to be pushed to source repo: %v", tc.branch, err)
+				}
+				base, err := lg.RevParse(org, repo, targetBranch)
+				if err != nil {
+					t.Fatalf("Finding target branch: %v", err)
+				}
+				assert.Equal(t, base, parent)
+			} else if err == nil {
+				t.Fatalf("Fork branch %s should be absent from the source repo", tc.branch)
+			}
+
+			otherPR := created
+			otherPR.Head.Repo.Owner.Login = "another-owner"
+			otherPR.HTMLURL = "https://github.com/foo/bar/pull/999"
+			ghc.prs = []github.PullRequest{otherPR, created}
+			handle()
+			assert.Equal(t, []string{tc.head}, ghc.createdPRHeads, "the repeated request must reuse the existing PR")
+			expectedComment := fmt.Sprintf("%s/%s#%d In response to a cherrypick label: Looks like #%d has already been cherry picked in %s", org, repo, num, num, created.HTMLURL)
+			assert.Contains(t, ghc.comments, expectedComment)
 		})
 	}
 }

@@ -26,8 +26,25 @@ cherrypick/XXX
 
 where XXX is the name of the branch.
 
-The bot uses its own fork to push patches that need to be cherry-picked and opens
-PRs out of those patches. The fork is created automatically by the bot so there is
-no need to set it up manually.
+## GitHub authentication
 
-Required scopes for the oauth token that need to be used are `read:org` and `repo`.
+With a personal access token (PAT), cherrypicker automatically creates the bot's
+fork, pushes cherry-pick branches to it, and opens PRs against the source
+repository. The required token scopes are `read:org` and `repo`. If GitHub
+forbids forking, cherrypicker pushes to the source repository.
+
+With GitHub App authentication, cherrypicker pushes directly to the source
+repository. Install the App on the source organization with access to that
+repository and grant it these permissions.
+
+| Scope | Permission | Access |
+| --- | --- | --- |
+| Repository | Contents | Read and write |
+| Repository | Pull requests | Read and write |
+| Repository | Issues | Read and write |
+| Repository | Metadata | Read-only |
+| Organization | Members | Read-only |
+
+Branches pushed to the source repository use the `prow/cherry-pick-*` namespace
+so branch protection rules, branchcleaner, and operators can distinguish
+automation branches.

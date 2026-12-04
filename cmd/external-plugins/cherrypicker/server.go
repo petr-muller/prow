@@ -498,26 +498,25 @@ func (s *Server) handlePullRequestClosed(log logrus.FieldLogger, pre github.Pull
 
 	slices.SortStableFunc(comments, func(a, b github.IssueComment) int { return a.CreatedAt.Compare(b.CreatedAt) })
 
-	// requester -> target branch -> issue comment
-	requesterToComments := make(map[string]map[string]*github.IssueComment)
-	// target branch -> chain branches (eg. "release-1.6" -> []string{"release-1.5", "release-1.4"})
-	targetBranchToChainBranches := make(map[string][]string)
-
 	// treat PR body/description as a comment
 	comments = append([]github.IssueComment{{
 		Body: body,
 		User: pr.User,
 	}}, comments...)
 
-	// first look for our special comments
-	for _, comment := range comments {
-		commands := parseComment(comment)
-
-		for targetBranch := range commands {
-			if requesterToComments[comment.User.Login] == nil {
-				requesterToComments[comment.User.Login] = make(map[string]*github.IssueComment)
-			}
-			requesterToComments[comment.User.Login][targetBranch] = &comment
+	type parsedComment struct {
+		comment  *github.IssueComment
+		commands cherrypickCommands
+	}
+	requesterToCommands := make(map[string][]parsedComment)
+	for i := range comments {
+		comment := &comments[i]
+		if commands := parseComment(*comment); len(commands) > 0 {
+			requester := comment.User.Login
+			requesterToCommands[requester] = append(requesterToCommands[requester], parsedComment{
+				comment:  comment,
+				commands: commands,
+			})
 		}
 	}
 	labels, err := s.ghc.GetIssueLabels(org, repo, num)
@@ -531,7 +530,7 @@ func (s *Server) handlePullRequestClosed(log logrus.FieldLogger, pre github.Pull
 			cherrypickLabels = append(cherrypickLabels, label.Name)
 		}
 	}
-	if len(requesterToComments) == 0 && len(cherrypickLabels) == 0 {
+	if len(requesterToCommands) == 0 && len(cherrypickLabels) == 0 {
 		return log, nil
 	}
 	// Figure out membership.
@@ -547,21 +546,28 @@ func (s *Server) handlePullRequestClosed(log logrus.FieldLogger, pre github.Pull
 				return user == member.Login
 			})
 		}
-		for requester := range requesterToComments {
+		for requester := range requesterToCommands {
 			if !isMember(requester) {
-				delete(requesterToComments, requester)
+				delete(requesterToCommands, requester)
 			}
 		}
 	}
-	for _, comment := range comments {
-		if _, allowed := requesterToComments[comment.User.Login]; !allowed {
-			continue
-		}
-		for target, chain := range parseComment(comment) {
-			if len(chain) > 0 {
-				targetBranchToChainBranches[target] = chain
+	requesterToComments := make(map[string]map[string]*github.IssueComment)
+	requesterToChains := make(map[string]cherrypickCommands)
+	for requester, parsedComments := range requesterToCommands {
+		commentsByTarget := make(map[string]*github.IssueComment)
+		chainsByTarget := make(cherrypickCommands)
+		// Use the latest request for the response and retain the latest non-empty chain.
+		for _, parsed := range parsedComments {
+			for target, chain := range parsed.commands {
+				commentsByTarget[target] = parsed.comment
+				if len(chain) > 0 {
+					chainsByTarget[target] = chain
+				}
 			}
 		}
+		requesterToComments[requester] = commentsByTarget
+		requesterToChains[requester] = chainsByTarget
 	}
 	// Labels are attributed to whoever added them, falling back to the PR author.
 	labelers := map[string]github.User{}
@@ -614,7 +620,7 @@ func (s *Server) handlePullRequestClosed(log logrus.FieldLogger, pre github.Pull
 				"target_branch": targetBranch,
 			})
 			branchLog.Debug("Cherrypick request.")
-			err := s.handle(branchLog, requester, ic, org, repo, targetBranch, baseBranch, targetBranchToChainBranches[targetBranch], title, body, num)
+			err := s.handle(branchLog, requester, ic, org, repo, targetBranch, baseBranch, requesterToChains[requester][targetBranch], title, body, num)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("failed to create cherrypick: %w", err))
 			}

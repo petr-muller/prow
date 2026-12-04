@@ -477,6 +477,84 @@ func TestMergeReviewCommentChronology(t *testing.T) {
 	}
 }
 
+func TestMergeReplayUsesWinningRequestersChain(t *testing.T) {
+	const (
+		aliceCommentURL = "https://example.com/comment/alice"
+		aliceReviewURL  = "https://example.com/review/alice"
+		bobReviewURL    = "https://example.com/review/bob"
+	)
+	lg, clients := makeFakeRepoWithCommit(localgit.NewV2, t)
+	for _, branch := range []string{"release-1", "release-2"} {
+		if err := lg.CheckoutNewBranch("foo", "bar", branch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	// The most recent requester differs by branch, so a chain keyed only by
+	// branch cannot match both responses regardless of requester iteration order.
+	ghc := &fghc{
+		orgMembers: []github.TeamMember{{Login: "alice"}, {Login: "bob"}},
+		patch:      patch,
+		prComments: []github.IssueComment{{
+			User:      github.User{Login: "alice"},
+			Body:      "/cherrypick release-1 alice-next\n/cherrypick release-2 alice-next",
+			HTMLURL:   aliceCommentURL,
+			CreatedAt: old,
+		}},
+		prReviews: []github.Review{
+			{
+				User:        github.User{Login: "bob"},
+				State:       github.ReviewStateApproved,
+				Body:        "/cherrypick release-1 bob-next\n/cherrypick release-2 bob-next",
+				HTMLURL:     bobReviewURL,
+				SubmittedAt: old.Add(time.Hour),
+			},
+			{
+				User:        github.User{Login: "alice"},
+				State:       github.ReviewStateCommented,
+				Body:        "/cherrypick release-1 alice-next",
+				HTMLURL:     aliceReviewURL,
+				SubmittedAt: old.Add(2 * time.Hour),
+			},
+		},
+	}
+	s := &Server{ghc: ghc, gc: clients, pusher: fakePusher{}, botUser: &github.UserData{Login: "bot", Email: "bot@example.com"}}
+	num := fakePR.GetPRNumber()
+	event := github.PullRequestEvent{
+		Action: github.PullRequestActionClosed,
+		PullRequest: github.PullRequest{
+			Number:   num,
+			Merged:   true,
+			MergeSHA: new(string),
+			Title:    "Fix",
+			Base:     github.PullRequestBranch{Ref: "main", Repo: github.Repo{Owner: github.User{Login: "foo"}, Name: "bar"}},
+		},
+	}
+	if _, err := s.handlePullRequest(logrus.NewEntry(logrus.StandardLogger()), event); err != nil {
+		t.Fatal(err)
+	}
+	if len(ghc.prs) != 2 || len(ghc.comments) != 2 {
+		t.Fatalf("got %d PRs and %d responses, want 2 of each", len(ghc.prs), len(ghc.comments))
+	}
+	aliceURLs := map[string]string{"release-1": aliceReviewURL, "release-2": aliceCommentURL}
+	for i, pr := range ghc.prs {
+		response := ghc.comments[i]
+		var wantChain string
+		switch {
+		case strings.Contains(response, "In response to [this]("+aliceURLs[pr.Base.Ref]+"):"):
+			wantChain = "alice-next"
+		case strings.Contains(response, "In response to [this]("+bobReviewURL+"):"):
+			wantChain = "bob-next"
+		default:
+			t.Fatalf("unexpected response for %s: %s", pr.Base.Ref, response)
+		}
+		wantBody := fmt.Sprintf("This is an automated cherry-pick of #%d\n\n/cherrypick %s", num, wantChain)
+		if pr.Body != wantBody {
+			t.Errorf("PR body for %s = %q, want %q", pr.Base.Ref, pr.Body, wantBody)
+		}
+	}
+}
+
 func TestReviewListingError(t *testing.T) {
 	listingErr := errors.New("listing unavailable")
 	for _, tc := range []struct {
@@ -887,6 +965,14 @@ func testCherryPickPR(clients localgit.Clients, t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
+	var labelWon bool
+	for _, p := range ghc.prs {
+		if p.Base.Ref == "release-1.14" {
+			reply := fmt.Sprintf("In response to a cherrypick label: new pull request created: #%d", p.Number)
+			labelWon = slices.Contains(ghc.comments, fmt.Sprintf(commentFormat, "foo", "bar", prNumber, reply))
+			break
+		}
+	}
 	expectedFn := func(branch string) string {
 		expectedTitle := fmt.Sprintf("[%s] This is a fix for Y", branch)
 		expectedBody := fmt.Sprintf("This is an automated cherry-pick of #%d", prNumber)
@@ -896,7 +982,7 @@ func testCherryPickPR(clients localgit.Clients, t *testing.T) {
 		if branch == "release-1.12" {
 			expectedBody = fmt.Sprintf("%s\n\n/cherrypick release-1.11 release-1.10 release-1.9", expectedBody)
 		}
-		if branch == "release-1.14" {
+		if branch == "release-1.14" && !labelWon {
 			expectedBody = fmt.Sprintf("%s\n\n/cherrypick release-1.15", expectedBody)
 		}
 		expectedHead := fmt.Sprintf(botUser.Login+":"+cherryPickBranchFmt, prNumber, branch)

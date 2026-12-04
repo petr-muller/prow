@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/sirupsen/logrus"
+	logrustest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 	"k8s.io/apimachinery/pkg/util/sets"
 
@@ -48,17 +50,19 @@ type fghc struct {
 	// per-user override of isMember
 	members map[string]bool
 
-	diff       []byte
-	patch      []byte
-	comments   []string
-	prs        []github.PullRequest
-	prComments []github.IssueComment
-	prReviews  []github.Review
-	reviewsErr error
-	prLabels   []github.Label
-	prEvents   []github.ListedIssueEvent
-	orgMembers []github.TeamMember
-	issues     []github.Issue
+	diff        []byte
+	patch       []byte
+	comments    []string
+	prs         []github.PullRequest
+	prComments  []github.IssueComment
+	commentsErr error
+	prReviews   []github.Review
+	reviewsErr  error
+	prLabels    []github.Label
+	labelsErr   error
+	prEvents    []github.ListedIssueEvent
+	orgMembers  []github.TeamMember
+	issues      []github.Issue
 }
 
 func (f *fghc) AddLabel(org, repo string, number int, label string) error {
@@ -214,7 +218,7 @@ func (f *fghc) CreatePullRequest(org, repo, title, body, head, base string, canM
 func (f *fghc) ListIssueComments(org, repo string, number int) ([]github.IssueComment, error) {
 	f.Lock()
 	defer f.Unlock()
-	return f.prComments, nil
+	return f.prComments, f.commentsErr
 }
 
 func (f *fghc) ListReviews(org, repo string, number int) ([]github.Review, error) {
@@ -226,7 +230,7 @@ func (f *fghc) ListReviews(org, repo string, number int) ([]github.Review, error
 func (f *fghc) GetIssueLabels(org, repo string, number int) ([]github.Label, error) {
 	f.Lock()
 	defer f.Unlock()
-	return f.prLabels, nil
+	return f.prLabels, f.labelsErr
 }
 
 func (f *fghc) ListIssueEvents(org, repo string, number int) ([]github.ListedIssueEvent, error) {
@@ -443,11 +447,93 @@ func TestMergeReviewCommentChronology(t *testing.T) {
 }
 
 func TestReviewListingError(t *testing.T) {
-	want := errors.New("reviews unavailable")
-	s := &Server{ghc: &fghc{reviewsErr: want}}
-	_, err := s.handlePullRequestClosed(logrus.NewEntry(logrus.StandardLogger()), github.PullRequestEvent{PullRequest: github.PullRequest{Merged: true, MergeSHA: new(string)}})
-	if !errors.Is(err, want) {
-		t.Fatalf("got %v, want review listing error", err)
+	listingErr := errors.New("listing unavailable")
+	for _, tc := range []struct {
+		name         string
+		commentsErr  error
+		reviewsErr   error
+		labelsErr    error
+		wantBranches []string
+		wantWarnings []string
+	}{
+		{
+			name:         "reviews unavailable",
+			reviewsErr:   listingErr,
+			wantBranches: []string{"from-body", "from-comment", "from-label"},
+			wantWarnings: []string{"pull request reviews"},
+		},
+		{
+			name:         "comments unavailable",
+			commentsErr:  listingErr,
+			wantBranches: []string{"from-body", "from-label", "from-review"},
+			wantWarnings: []string{"issue comments"},
+		},
+		{
+			name:         "comments and reviews unavailable",
+			commentsErr:  listingErr,
+			reviewsErr:   listingErr,
+			wantBranches: []string{"from-body", "from-label"},
+			wantWarnings: []string{"issue comments", "pull request reviews"},
+		},
+		{
+			name:         "labels unavailable",
+			labelsErr:    listingErr,
+			wantBranches: []string{"from-body", "from-comment", "from-review"},
+			wantWarnings: []string{"issue labels"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lg, clients := makeFakeRepoWithCommit(localgit.NewV2, t)
+			for _, branch := range []string{"from-body", "from-comment", "from-label", "from-review"} {
+				if err := lg.CheckoutNewBranch("foo", "bar", branch); err != nil {
+					t.Fatal(err)
+				}
+			}
+			logger, hook := logrustest.NewNullLogger()
+			ghc := &fghc{
+				patch:       patch,
+				orgMembers:  []github.TeamMember{{Login: "author"}, {Login: "commenter"}, {Login: "reviewer"}},
+				prComments:  []github.IssueComment{{User: github.User{Login: "commenter"}, Body: "/cherrypick from-comment"}},
+				commentsErr: tc.commentsErr,
+				prReviews:   []github.Review{{User: github.User{Login: "reviewer"}, State: github.ReviewStateApproved, Body: "/cherrypick from-review"}},
+				reviewsErr:  tc.reviewsErr,
+				prLabels:    []github.Label{{Name: defaultLabelPrefix + "from-label"}},
+				labelsErr:   tc.labelsErr,
+			}
+			s := &Server{ghc: ghc, gc: clients, pusher: fakePusher{}, labelPrefix: defaultLabelPrefix, botUser: &github.UserData{Login: "bot", Email: "bot@example.com"}}
+			event := github.PullRequestEvent{
+				Action: github.PullRequestActionClosed,
+				PullRequest: github.PullRequest{
+					Number:   fakePR.GetPRNumber(),
+					Merged:   true,
+					MergeSHA: new(string),
+					Title:    "Fix",
+					Body:     "/cherrypick from-body",
+					User:     github.User{Login: "author"},
+					Base:     github.PullRequestBranch{Ref: "main", Repo: github.Repo{Owner: github.User{Login: "foo"}, Name: "bar"}},
+				},
+			}
+			if _, err := s.handlePullRequest(logger, event); err != nil {
+				t.Fatal(err)
+			}
+			var branches []string
+			for _, pr := range ghc.prs {
+				branches = append(branches, pr.Base.Ref)
+			}
+			slices.Sort(branches)
+			if diff := cmp.Diff(tc.wantBranches, branches); diff != "" {
+				t.Errorf("cherry-pick target branches (-want +got):\n%s", diff)
+			}
+			entries := hook.AllEntries()
+			for _, source := range tc.wantWarnings {
+				if !slices.ContainsFunc(entries, func(entry *logrus.Entry) bool {
+					return entry.Level == logrus.WarnLevel && strings.Contains(entry.Message, source) &&
+						strings.Contains(entry.Message, "partial cherry-pick replay") && entry.Data[logrus.ErrorKey] == listingErr
+				}) {
+					t.Errorf("missing partial replay warning for %s failure", source)
+				}
+			}
+		})
 	}
 }
 

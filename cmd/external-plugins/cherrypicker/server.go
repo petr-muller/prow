@@ -475,14 +475,17 @@ func (s *Server) handlePullRequestClosed(log logrus.FieldLogger, pre github.Pull
 		github.PrLogField:   num,
 	})
 
+	// Replay each available request source, even if another source cannot be fetched.
 	comments, err := s.ghc.ListIssueComments(org, repo, num)
 	if err != nil {
-		return log, fmt.Errorf("failed to list comments: %w", err)
+		log.WithError(err).Warn("Failed to list issue comments, continuing partial cherry-pick replay.")
+		comments = nil
 	}
 
 	reviews, err := s.ghc.ListReviews(org, repo, num)
 	if err != nil {
-		return log, fmt.Errorf("failed to list reviews: %w", err)
+		log.WithError(err).Warn("Failed to list pull request reviews, continuing partial cherry-pick replay.")
+		reviews = nil
 	}
 	for _, review := range reviews {
 		if submittedReview(review) {
@@ -516,7 +519,8 @@ func (s *Server) handlePullRequestClosed(log logrus.FieldLogger, pre github.Pull
 	}
 	labels, err := s.ghc.GetIssueLabels(org, repo, num)
 	if err != nil {
-		return log, fmt.Errorf("failed to get issue labels: %w", err)
+		log.WithError(err).Warn("Failed to get issue labels, continuing partial cherry-pick replay.")
+		labels = nil
 	}
 	var cherrypickLabels []string
 	for _, label := range labels {

@@ -185,19 +185,31 @@ func TestUpdateCommitData(t *testing.T) {
 	}
 }
 
-func TestLatestCommitSortsSHA256(t *testing.T) {
-	commits := []commitData{
-		{Hash: strings.Repeat("a", 64), latest: time.Unix(1, 0)},
-		{Hash: "Unknown", latest: time.Unix(4, 0)},
-		{Hash: strings.Repeat("b", 64), latest: time.Unix(3, 0)},
-		{Hash: strings.Repeat("c", 64), latest: time.Unix(2, 0)},
+func TestLatestCommitSort(t *testing.T) {
+	olderSHA256 := strings.Repeat("a", 64)
+	newerSHA256 := strings.Repeat("b", 64)
+	sha1 := strings.Repeat("b", 40)
+	commits := latestCommit{
+		{Hash: olderSHA256, latest: time.Unix(1, 0)},
+		{Hash: "malformed", latest: time.Unix(4, 0)},
+		{Hash: sha1, latest: time.Unix(3, 0)},
+		{Hash: "Unknown", latest: time.Unix(5, 0)},
+		{Hash: newerSHA256, latest: time.Unix(3, 0)},
 	}
-	sort.Sort(sort.Reverse(latestCommit(commits)))
+	for i := range commits {
+		for j := i; j < len(commits); j++ {
+			if commits.Less(i, j) && commits.Less(j, i) {
+				t.Errorf("Less returned true in both directions for %q and %q", commits[i].Hash, commits[j].Hash)
+			}
+		}
+	}
+	sort.Sort(sort.Reverse(commits))
 	var got []string
 	for _, c := range commits {
-		got = append(got, c.Hash[:1])
+		got = append(got, c.Hash)
 	}
-	if diff := cmp.Diff([]string{"b", "c", "a", "U"}, got); diff != "" {
+	want := []string{newerSHA256, sha1, olderSHA256, "Unknown", "malformed"}
+	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("unexpected order (-want, +got):\n%s", diff)
 	}
 }

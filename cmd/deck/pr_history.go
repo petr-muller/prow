@@ -71,13 +71,15 @@ type latestCommit []commitData
 func (a latestCommit) Len() int      { return len(a) }
 func (a latestCommit) Swap(i, j int) { a[i], a[j] = a[j], a[i] }
 func (a latestCommit) Less(i, j int) bool {
-	if !isFullHash(a[i].Hash) {
-		return true
+	left, right := a[i], a[j]
+	leftFull, rightFull := isFullHash(left.Hash), isFullHash(right.Hash)
+	if leftFull != rightFull {
+		return !leftFull
 	}
-	if !isFullHash(a[j].Hash) {
-		return false
+	if order := left.latest.Compare(right.latest); order != 0 {
+		return order < 0
 	}
-	return a[i].latest.Before(a[j].latest)
+	return left.Hash < right.Hash
 }
 
 type byStarted []buildData

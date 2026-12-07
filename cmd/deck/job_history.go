@@ -386,7 +386,7 @@ func getBuildData(ctx context.Context, bucket storageBucket, dir string) (buildD
 	// Testgrid metadata.Finished is deprecating the Revision field, however
 	// the actual finished.json is still using revision and maps to DeprecatedRevision.
 	// TODO(ttyang): update both to match when fejta completely removes DeprecatedRevision.
-	if finished.DeprecatedRevision != "" {
+	if isFullHash(finished.DeprecatedRevision) {
 		b.commitHash = finished.DeprecatedRevision
 	}
 

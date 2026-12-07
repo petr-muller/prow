@@ -49,6 +49,9 @@ const (
 	LIST_TIMEOUT             = 60
 )
 
+// Commit SHA must be a 40-character (SHA-1) or 64-character (SHA-256) hex string.
+var pullShaRegexp = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
 type Gangway struct {
 	UnimplementedProwServer
 	ConfigAgent        *config.Agent
@@ -602,10 +605,8 @@ func (gitRefs *Refs) Validate() error {
 }
 
 func (pull *Pull) Validate() error {
-	// Commit SHA must be a 40-character (SHA-1) or 64-character (SHA-256) hex string.
-	var validSha = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
-	if !validSha.MatchString(pull.Sha) {
-		return fmt.Errorf("pull: invalid SHA: %q", pull.Sha)
+	if !pullShaRegexp.MatchString(pull.Sha) {
+		return fmt.Errorf("pull: invalid SHA %q: want 40 or 64 lowercase hex characters", pull.Sha)
 	}
 	return nil
 }

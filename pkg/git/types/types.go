@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package types stores types used by all git clients
+// Package types defines shared Git types and values.
 package types
 
 // PullRequestMergeType enumerates the types of merges used by Prow for either GitHub or Gerrit API
@@ -27,3 +27,16 @@ const (
 	MergeSquash      PullRequestMergeType = "squash"
 	MergeIfNecessary PullRequestMergeType = "ifNecessary"
 )
+
+const (
+	// SHA1HexLength is the length of a full hexadecimal SHA-1 object ID.
+	SHA1HexLength = 40
+	// SHA256HexLength is the length of a full hexadecimal SHA-256 object ID.
+	SHA256HexLength = 64
+)
+
+// HasFullObjectIDLength reports whether len(s) equals the hexadecimal length of a
+// SHA-1 or SHA-256 Git object ID.
+func HasFullObjectIDLength(s string) bool {
+	return len(s) == SHA1HexLength || len(s) == SHA256HexLength
+}

@@ -3565,9 +3565,9 @@ func ContextDescriptionWithBaseSha(humanReadable, baseSHA string) string {
 // 64 bytes and returning an empty string when no such suffix is found.
 func BaseSHAFromContextDescription(description string) string {
 	split := strings.Split(description, contextDescriptionBaseSHADelimiter)
-	if len(split) != 2 || !hasFullSHALength(split[1]) {
+	if len(split) != 2 || !types.HasFullObjectIDLength(split[1]) {
 		// Fallback to deprecated one if available.
-		if split = strings.Split(description, contextDescriptionBaseSHADelimiterDeprecated); len(split) == 2 && hasFullSHALength(split[1]) {
+		if split = strings.Split(description, contextDescriptionBaseSHADelimiterDeprecated); len(split) == 2 && types.HasFullObjectIDLength(split[1]) {
 			return split[1]
 		}
 		return ""
@@ -3575,18 +3575,11 @@ func BaseSHAFromContextDescription(description string) string {
 	return split[1]
 }
 
-// hasFullSHALength reports whether s has the length of a SHA-1 or SHA-256 object name.
-func hasFullSHALength(s string) bool {
-	return len(s) == sha1HexLen || len(s) == sha256HexLen
-}
-
 const (
 	contextDescriptionBaseSHADelimiter           = " BaseSHA:"
 	contextDescriptionBaseSHADelimiterDeprecated = " Basesha:"
 	contextDescriptionMaxLen                     = 140 // https://developer.github.com/v3/repos/deployments/#parameters-2
 	elide                                        = " ... "
-	sha1HexLen                                   = 40
-	sha256HexLen                                 = 64
 
 	// SkipRetestSentinel can be embedded in a GitHub status description to signal
 	// that Tide should treat the context as permanently passing for the current HEAD SHA

@@ -40,3 +40,33 @@ func TestPullValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestRefsValidateBaseSha(t *testing.T) {
+	testCases := []struct {
+		sha     string
+		wantErr string
+	}{
+		{sha: "458b96a96a74689447530035f5a71c426bacb505"},
+		{sha: "0f9c2e5b8a7d6c4b3a291807f6e5d4c3b2a1908f7e6d5c4b3a2918070f6e5d4c"},
+		{sha: "", wantErr: "gitRefs: BaseSha cannot be empty"},
+		{sha: "458b96a", wantErr: `gitRefs: invalid BaseSha: "458b96a": want 40 or 64 lowercase hex characters`},
+		{
+			sha:     "458B96A96A74689447530035F5A71C426BACB505",
+			wantErr: `gitRefs: invalid BaseSha: "458B96A96A74689447530035F5A71C426BACB505": want 40 or 64 lowercase hex characters`,
+		},
+		{
+			sha:     "g58b96a96a74689447530035f5a71c426bacb505",
+			wantErr: `gitRefs: invalid BaseSha: "g58b96a96a74689447530035f5a71c426bacb505": want 40 or 64 lowercase hex characters`,
+		},
+	}
+	for _, tc := range testCases {
+		refs := &Refs{Org: "org", Repo: "repo", BaseRef: "main", BaseSha: tc.sha}
+		var gotErr string
+		if err := refs.Validate(); err != nil {
+			gotErr = err.Error()
+		}
+		if gotErr != tc.wantErr {
+			t.Errorf("Validate() with BaseSha %q: got error %q, want %q", tc.sha, gotErr, tc.wantErr)
+		}
+	}
+}

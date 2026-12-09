@@ -50,7 +50,7 @@ const (
 )
 
 // Commit SHA must be a 40-character (SHA-1) or 64-character (SHA-256) hex string.
-var pullShaRegexp = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+var shaRegexp = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 type Gangway struct {
 	UnimplementedProwServer
@@ -594,6 +594,9 @@ func (gitRefs *Refs) Validate() error {
 	if len(gitRefs.BaseSha) == 0 {
 		return fmt.Errorf("gitRefs: BaseSha cannot be empty")
 	}
+	if err := validateSHA(gitRefs.BaseSha); err != nil {
+		return fmt.Errorf("gitRefs: invalid BaseSha: %s", err)
+	}
 
 	for _, pull := range gitRefs.Pulls {
 		if err := pull.Validate(); err != nil {
@@ -605,8 +608,15 @@ func (gitRefs *Refs) Validate() error {
 }
 
 func (pull *Pull) Validate() error {
-	if !pullShaRegexp.MatchString(pull.Sha) {
-		return fmt.Errorf("pull: invalid SHA %q: want 40 or 64 lowercase hex characters", pull.Sha)
+	if err := validateSHA(pull.Sha); err != nil {
+		return fmt.Errorf("pull: invalid SHA %s", err)
+	}
+	return nil
+}
+
+func validateSHA(s string) error {
+	if !shaRegexp.MatchString(s) {
+		return fmt.Errorf("%q: want 40 or 64 lowercase hex characters", s)
 	}
 	return nil
 }

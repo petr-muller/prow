@@ -38,7 +38,16 @@ import (
 	"sigs.k8s.io/prow/pkg/pod-utils/downwardapi"
 )
 
-var pullCommitRe = regexp.MustCompile(`^[-\.\w]+:\w{40}(?:\w{24})?,\d+:(\w{40}(?:\w{24})?)$`)
+const (
+	sha1Length   = 40
+	sha256Length = 64
+)
+
+var (
+	// Use explicit alternatives because \w{40,64} also matches lengths 41 through 63.
+	fullHashPattern = fmt.Sprintf(`(?:\w{%d}|\w{%d})`, sha1Length, sha256Length)
+	pullCommitRe    = regexp.MustCompile(`^[-\.\w]+:` + fullHashPattern + `,\d+:(` + fullHashPattern + `)$`)
+)
 
 type prHistoryTemplate struct {
 	Link    string
@@ -89,8 +98,9 @@ func (a byStarted) Swap(i, j int)      { a[i], a[j] = a[j], a[i] }
 func (a byStarted) Less(i, j int) bool { return a[i].Started.Before(a[j].Started) }
 
 // isFullHash reports whether hash has the length of a SHA-1 or SHA-256 object name.
+// It checks only byte length, regardless of the characters in hash.
 func isFullHash(hash string) bool {
-	return len(hash) == 40 || len(hash) == 64
+	return len(hash) == sha1Length || len(hash) == sha256Length
 }
 
 func githubPRLink(githubHost, org, repo string, pr int) string {

@@ -2056,14 +2056,7 @@ func ReadFileMaybeGZIP(path string) ([]byte, error) {
 }
 
 func (c *Config) mergeJobConfig(jc JobConfig) error {
-	m, err := mergeJobConfigs(JobConfig{
-		Presets:           c.Presets,
-		PresubmitsStatic:  c.PresubmitsStatic,
-		Periodics:         c.Periodics,
-		PostsubmitsStatic: c.PostsubmitsStatic,
-		DecorateAllJobs:   c.DecorateAllJobs,
-		ProwIgnored:       c.ProwIgnored,
-	}, jc)
+	m, err := mergeJobConfigs(c.JobConfig, jc)
 	if err != nil {
 		return err
 	}

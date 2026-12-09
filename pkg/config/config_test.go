@@ -3915,6 +3915,24 @@ func TestReadJobConfigsMultiplePaths(t *testing.T) {
 	}
 }
 
+func TestMergeJobConfigsHandlesAllJSONFields(t *testing.T) {
+	handled := sets.New(
+		"Presets",
+		"PresubmitsStatic",
+		"PostsubmitsStatic",
+		"Periodics",
+		"DecorateAllJobs",
+		"ProwIgnored",
+	)
+	jobConfig := reflect.TypeOf(JobConfig{})
+	for i := 0; i < jobConfig.NumField(); i++ {
+		field := jobConfig.Field(i)
+		if field.IsExported() && field.Tag.Get("json") != "-" && !handled.Has(field.Name) {
+			t.Errorf("JobConfig.%s is missing from the merge. Add a rule in mergeJobConfigs, assign the result in mergeJobConfig, and update this test.", field.Name)
+		}
+	}
+}
+
 func TestReadJobConfigsFileAndDirectory(t *testing.T) {
 	ignored := json.RawMessage(`{"owner":"test-platform"}`)
 	ignoredList := json.RawMessage(`["first","second"]`)

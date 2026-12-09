@@ -17,6 +17,7 @@ limitations under the License.
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -24,12 +25,59 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/sirupsen/logrus"
 	"sigs.k8s.io/prow/pkg/git/localgit"
 	"sigs.k8s.io/prow/pkg/git/v2"
 	"sigs.k8s.io/prow/pkg/kube"
 )
 
 var defaultBranch = localgit.DefaultBranch("")
+
+func TestReadProwYAMLProwIgnored(t *testing.T) {
+	const metadata = `prow_ignored: {owner: test-platform}`
+	want := json.RawMessage(`{"owner":"test-platform"}`)
+	testCases := []struct {
+		name  string
+		files map[string]string
+	}{
+		{
+			name:  "single .prow.yaml",
+			files: map[string]string{".prow.yaml": metadata},
+		},
+		{
+			name:  "directory with one file",
+			files: map[string]string{".prow/a.yaml": metadata},
+		},
+		{
+			name: "directory with metadata only in the later file",
+			files: map[string]string{
+				".prow/a.yaml": `{}`,
+				".prow/b.yaml": metadata,
+			},
+		},
+		{
+			name: "directory keeps the first value in walk order",
+			files: map[string]string{
+				".prow/a.yaml": metadata,
+				".prow/b.yaml": `prow_ignored: {owner: other-team}`,
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeJobConfigFiles(t, dir, tc.files)
+
+			got, err := ReadProwYAML(logrus.NewEntry(logrus.New()), dir, true)
+			if err != nil {
+				t.Fatalf("ReadProwYAML() failed: %v", err)
+			}
+			if diff := cmp.Diff(&want, got.ProwIgnored); diff != "" {
+				t.Errorf("unexpected prow_ignored (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
 
 func TestDefaultProwYAMLGetterV2(t *testing.T) {
 	testDefaultProwYAMLGetter(localgit.NewV2, t)

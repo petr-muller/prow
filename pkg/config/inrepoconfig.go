@@ -208,6 +208,12 @@ func ReadProwYAML(log *logrus.Entry, dir string, strict bool) (*ProwYAML, error)
 			c.Presubmits = append(a.Presubmits, b.Presubmits...)
 			c.Postsubmits = append(a.Postsubmits, b.Postsubmits...)
 
+			// Keep the first non-nil ProwIgnored value in walk order.
+			c.ProwIgnored = a.ProwIgnored
+			if c.ProwIgnored == nil {
+				c.ProwIgnored = b.ProwIgnored
+			}
+
 			return c
 		}
 		prowIgnore, err := gitignore.NewRepositoryWithFile(dir, ProwIgnoreFileName)

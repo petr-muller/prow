@@ -9614,6 +9614,7 @@ func TestHasConfigFor(t *testing.T) {
 				fuzzedConfig.SlackReporterConfigs = SlackReporterConfigs{}
 				fuzzedConfig.Tide.MergeType = nil
 				fuzzedConfig.Tide.Queries = nil
+				fuzzedConfig.Tide.QueryPresets = nil
 				fuzzedConfig.Tide.ContextOptions = TideContextPolicyOptions{}
 				fuzzedConfig.Plank.JobQueueCapacities = nil
 				return fuzzedConfig, true, nil, nil
@@ -9674,6 +9675,22 @@ func TestHasConfigFor(t *testing.T) {
 				}
 
 				return result, false, expectOrgs, expectRepos
+			},
+		},
+		{
+			name: "Tide query presets alone are global",
+			resultGenerator: func(_ *ProwConfig) (toCheck *ProwConfig, exceptGlobal bool, expectOrgs, expectRepos sets.Set[string]) {
+				return &ProwConfig{Tide: Tide{TideGitHubConfig: TideGitHubConfig{
+					QueryPresets: []TideQueryPreset{{Name: "common"}},
+				}}}, true, nil, nil
+			},
+		},
+		{
+			name: "An empty Tide query preset list has no global config",
+			resultGenerator: func(_ *ProwConfig) (toCheck *ProwConfig, exceptGlobal bool, expectOrgs, expectRepos sets.Set[string]) {
+				return &ProwConfig{Tide: Tide{TideGitHubConfig: TideGitHubConfig{
+					QueryPresets: []TideQueryPreset{},
+				}}}, false, nil, nil
 			},
 		},
 		{

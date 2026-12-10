@@ -2432,6 +2432,13 @@ tide:
 			expectedErrorMessage: "config root/my-org/my-repo/cfg.yaml is invalid: Must only contain config for repo my-org/my-repo, but contains config for org my-org",
 		},
 		{
+			name: "Tide query presets at repo level",
+			fs: testfs(map[string]string{
+				root + "/my-org/my-repo/cfg.yaml": "tide: {query_presets: [{name: common}]}",
+			}),
+			expectedErrorMessage: "config root/my-org/my-repo/cfg.yaml is invalid: Must only contain config for repo my-org/my-repo, but contains global config",
+		},
+		{
 			name: "Repo config with job queue capacities",
 			fs: testfs(map[string]string{
 				root + "/my-org/my-repo/cfg.yaml":     validRepoConfigWithJobQueueCapacities,

@@ -3658,12 +3658,20 @@ func (pc *ProwConfig) HasConfigFor() (global bool, orgs sets.Set[string], repos 
 }
 
 func (pc *ProwConfig) hasGlobalConfig() bool {
+	// Tide merges query presets from every supplemental shard into the global config.
+	if len(pc.Tide.QueryPresets) > 0 {
+		return true
+	}
 	if isTideContextPolicySet(pc.Tide.ContextOptions.TideContextPolicy) || pc.BranchProtection.ProtectTested != nil || pc.BranchProtection.AllowDisabledPolicies != nil || pc.BranchProtection.AllowDisabledJobPolicies != nil || pc.BranchProtection.ProtectReposWithOptionalJobs != nil || isPolicySet(pc.BranchProtection.Policy) || pc.SlackReporterConfigs.HasGlobalConfig() {
 		return true
 	}
 	emptyReference := &ProwConfig{
-		BranchProtection:     pc.BranchProtection,
-		Tide:                 Tide{TideGitHubConfig: TideGitHubConfig{MergeType: pc.Tide.MergeType, Queries: pc.Tide.Queries}},
+		BranchProtection: pc.BranchProtection,
+		Tide: Tide{TideGitHubConfig: TideGitHubConfig{
+			MergeType:    pc.Tide.MergeType,
+			Queries:      pc.Tide.Queries,
+			QueryPresets: pc.Tide.QueryPresets,
+		}},
 		SlackReporterConfigs: pc.SlackReporterConfigs,
 		Plank:                Plank{JobQueueCapacities: pc.Plank.JobQueueCapacities},
 	}

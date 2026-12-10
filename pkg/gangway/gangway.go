@@ -37,6 +37,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	prowcrd "sigs.k8s.io/prow/pkg/apis/prowjobs/v1"
 	"sigs.k8s.io/prow/pkg/config"
+	"sigs.k8s.io/prow/pkg/git/sha"
 	"sigs.k8s.io/prow/pkg/kube"
 	"sigs.k8s.io/prow/pkg/pjutil"
 	"sigs.k8s.io/prow/pkg/version"
@@ -601,10 +602,10 @@ func (gitRefs *Refs) Validate() error {
 	return nil
 }
 
+var validPullSHA = regexp.MustCompile(`^` + sha.Pattern(`[0-9a-f]`) + `$`)
+
 func (pull *Pull) Validate() error {
-	// Commit SHA must be a 40-character (SHA-1) or 64-character (SHA-256) hex string.
-	var validSha = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
-	if !validSha.MatchString(pull.Sha) {
+	if !validPullSHA.MatchString(pull.Sha) {
 		return fmt.Errorf("pull: invalid SHA: %q", pull.Sha)
 	}
 	return nil

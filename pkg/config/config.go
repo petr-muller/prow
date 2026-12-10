@@ -55,6 +55,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	prowapi "sigs.k8s.io/prow/pkg/apis/prowjobs/v1"
+	"sigs.k8s.io/prow/pkg/git/sha"
 	"sigs.k8s.io/prow/pkg/git/types"
 	"sigs.k8s.io/prow/pkg/git/v2"
 	"sigs.k8s.io/prow/pkg/github"
@@ -3565,19 +3566,14 @@ func ContextDescriptionWithBaseSha(humanReadable, baseSHA string) string {
 // valid sha was found.
 func BaseSHAFromContextDescription(description string) string {
 	split := strings.Split(description, contextDescriptionBaseSHADelimiter)
-	if len(split) != 2 || !isFullSHA(split[1]) {
+	if len(split) != 2 || !sha.IsFullSHA(split[1]) {
 		// Fallback to deprecated one if available.
-		if split = strings.Split(description, contextDescriptionBaseSHADelimiterDeprecated); len(split) == 2 && isFullSHA(split[1]) {
+		if split = strings.Split(description, contextDescriptionBaseSHADelimiterDeprecated); len(split) == 2 && sha.IsFullSHA(split[1]) {
 			return split[1]
 		}
 		return ""
 	}
 	return split[1]
-}
-
-// isFullSHA reports whether s has the length of a SHA-1 or SHA-256 object name.
-func isFullSHA(s string) bool {
-	return len(s) == 40 || len(s) == 64
 }
 
 const (

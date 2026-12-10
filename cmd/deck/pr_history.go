@@ -33,19 +33,14 @@ import (
 	v1 "sigs.k8s.io/prow/pkg/apis/prowjobs/v1"
 	"sigs.k8s.io/prow/pkg/config"
 	"sigs.k8s.io/prow/pkg/gcsupload"
+	"sigs.k8s.io/prow/pkg/git/sha"
 	"sigs.k8s.io/prow/pkg/git/v2"
 	pkgio "sigs.k8s.io/prow/pkg/io"
 	"sigs.k8s.io/prow/pkg/pod-utils/downwardapi"
 )
 
-const (
-	sha1Length   = 40
-	sha256Length = 64
-)
-
 var (
-	// Use explicit alternatives because \w{40,64} also matches lengths 41 through 63.
-	fullHashPattern = fmt.Sprintf(`(?:\w{%d}|\w{%d})`, sha1Length, sha256Length)
+	fullHashPattern = sha.Pattern(`\w`)
 	pullCommitRe    = regexp.MustCompile(`^[-\.\w]+:` + fullHashPattern + `,\d+:(` + fullHashPattern + `)$`)
 )
 
@@ -81,7 +76,7 @@ func (a latestCommit) Len() int      { return len(a) }
 func (a latestCommit) Swap(i, j int) { a[i], a[j] = a[j], a[i] }
 func (a latestCommit) Less(i, j int) bool {
 	left, right := a[i], a[j]
-	leftFull, rightFull := isFullHash(left.Hash), isFullHash(right.Hash)
+	leftFull, rightFull := sha.IsFullSHA(left.Hash), sha.IsFullSHA(right.Hash)
 	if leftFull != rightFull {
 		return !leftFull
 	}
@@ -96,12 +91,6 @@ type byStarted []buildData
 func (a byStarted) Len() int           { return len(a) }
 func (a byStarted) Swap(i, j int)      { a[i], a[j] = a[j], a[i] }
 func (a byStarted) Less(i, j int) bool { return a[i].Started.Before(a[j].Started) }
-
-// isFullHash reports whether hash has the length of a SHA-1 or SHA-256 object name.
-// It checks only byte length, regardless of the characters in hash.
-func isFullHash(hash string) bool {
-	return len(hash) == sha1Length || len(hash) == sha256Length
-}
 
 func githubPRLink(githubHost, org, repo string, pr int) string {
 	return fmt.Sprintf("https://%s/%s/%s/pull/%d", githubHost, org, repo, pr)
@@ -188,7 +177,7 @@ func updateCommitData(commits map[string]*commitData, githubHost, org, repo, has
 			HashPrefix: hash,
 		}
 		commit = commits[hash]
-		if isFullHash(hash) {
+		if sha.IsFullSHA(hash) {
 			commit.HashPrefix = hash[:7]
 			commit.Link = githubCommitLink(githubHost, org, repo, hash)
 		}

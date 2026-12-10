@@ -35,6 +35,7 @@ import (
 
 	prowv1 "sigs.k8s.io/prow/pkg/apis/prowjobs/v1"
 	"sigs.k8s.io/prow/pkg/config"
+	"sigs.k8s.io/prow/pkg/git/sha"
 	pkgio "sigs.k8s.io/prow/pkg/io"
 	"sigs.k8s.io/prow/pkg/io/providers"
 	"sigs.k8s.io/prow/pkg/pod-utils/gcs"
@@ -386,7 +387,7 @@ func getBuildData(ctx context.Context, bucket storageBucket, dir string) (buildD
 	// Testgrid metadata.Finished is deprecating the Revision field, however
 	// the actual finished.json is still using revision and maps to DeprecatedRevision.
 	// TODO(ttyang): update both to match when fejta completely removes DeprecatedRevision.
-	if isFullHash(finished.DeprecatedRevision) {
+	if sha.IsFullSHA(finished.DeprecatedRevision) {
 		b.commitHash = finished.DeprecatedRevision
 	}
 

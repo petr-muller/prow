@@ -141,6 +141,9 @@ type JobConfig struct {
 
 	// ProwIgnored is a well known, unparsed field where non-Prow fields can
 	// be defined without conflicting with unknown field validation.
+	// When configs are merged, the first non-nil value wins. The main Prow
+	// config takes precedence over job configs, which are considered in load
+	// order. The higher-priority input is passed as a to mergeJobConfigs.
 	ProwIgnored *json.RawMessage `json:"prow_ignored,omitempty"`
 }
 
@@ -2077,9 +2080,9 @@ func (c *Config) mergeJobConfig(jc JobConfig) error {
 }
 
 // mergeJobConfigs combines jobs and presets and rejects duplicate preset labels.
-// Any input can enable decoration by default for the combined config. Ignored
-// metadata is opaque and may differ between inputs, in which case the first
-// value is kept.
+// Any input can enable decoration by default for the combined config.
+// Prow does not interpret per-file generator metadata, so the merge keeps
+// a.ProwIgnored if set and falls back to b.ProwIgnored otherwise.
 func mergeJobConfigs(a, b JobConfig) (JobConfig, error) {
 	// Merge everything.
 	// *** Presets ***

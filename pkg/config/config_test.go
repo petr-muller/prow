@@ -30,6 +30,7 @@ import (
 	"testing"
 	"text/template"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -9484,6 +9485,20 @@ func TestContextDescriptionWithBaseShaRoundTripping(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestContextDescriptionWithBaseShaTruncatesUTF8(t *testing.T) {
+	baseSHA := strings.Repeat("a", types.SHA256HexLength)
+	description := ContextDescriptionWithBaseSha(strings.Repeat("🧪", 24), baseSHA)
+	if !utf8.ValidString(description) {
+		t.Errorf("context description contains invalid UTF-8: %q", description)
+	}
+	if len(description) > contextDescriptionMaxLen {
+		t.Errorf("context description is %d bytes, want at most %d", len(description), contextDescriptionMaxLen)
+	}
+	if !strings.Contains(description, elide) {
+		t.Errorf("context description %q does not contain %q", description, elide)
 	}
 }
 

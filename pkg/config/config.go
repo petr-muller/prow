@@ -38,6 +38,7 @@ import (
 	"sync"
 	"text/template"
 	"time"
+	"unicode/utf8"
 
 	gitignore "github.com/denormal/go-gitignore"
 	"github.com/google/go-cmp/cmp"
@@ -3594,11 +3595,18 @@ func IsSkipRetest(description string) bool {
 
 // truncate converts "really long messages" into "really ... messages".
 func truncate(in string, maxLen int) string {
-	half := (maxLen - len(elide)) / 2
 	if len(in) <= maxLen {
 		return in
 	}
-	return in[:half] + elide + in[len(in)-half:]
+	half := (maxLen - len(elide)) / 2
+	prefixEnd, suffixStart := half, len(in)-half
+	for prefixEnd > 0 && !utf8.RuneStart(in[prefixEnd]) {
+		prefixEnd--
+	}
+	for suffixStart < len(in) && !utf8.RuneStart(in[suffixStart]) {
+		suffixStart++
+	}
+	return in[:prefixEnd] + elide + in[suffixStart:]
 }
 
 func (pc *ProwConfig) HasConfigFor() (global bool, orgs sets.Set[string], repos sets.Set[string]) {

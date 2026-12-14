@@ -1729,11 +1729,12 @@ func loadWithYamlOpts(yamlOpts []yaml.JSONOpt, prowConfig string, jobConfigs []s
 // result is the job config of all of them, or an error if any of them cannot be
 // loaded. It is never the job config of only some of them.
 func ReadJobConfigs(jobConfigs []string, yamlOpts ...yaml.JSONOpt) (JobConfig, error) {
-	return readJobConfigs(jobConfigs, filepath.Walk, yamlOpts...)
+	jc, _, err := readJobConfigs(jobConfigs, filepath.Walk, yamlOpts...)
+	return jc, err
 }
 
-// readJobConfigs is ReadJobConfigs with the walk injected, so that the tests can make it fail.
-func readJobConfigs(jobConfigs []string, walk func(string, filepath.WalkFunc) error, yamlOpts ...yaml.JSONOpt) (JobConfig, error) {
+// readJobConfigs also returns the path that supplied ProwIgnored and lets tests inject the walk.
+func readJobConfigs(jobConfigs []string, walk func(string, filepath.WalkFunc) error, yamlOpts ...yaml.JSONOpt) (JobConfig, string, error) {
 	r := &jobConfigReader{
 		yamlOpts: yamlOpts,
 		// we need to ensure all config files have unique basenames, even across
@@ -1746,11 +1747,11 @@ func readJobConfigs(jobConfigs []string, walk func(string, filepath.WalkFunc) er
 		r.readPath(jobConfig, walk)
 	}
 	if err := utilerrors.NewAggregate(r.errs); err != nil {
-		return JobConfig{}, err
+		return JobConfig{}, "", err
 	}
 	logrus.WithField("count", r.count).WithField("duration", time.Since(allStart)).Traceln("jobConfigs loaded successfully")
 
-	return r.jc, nil
+	return r.jc, r.prowIgnoredPath, nil
 }
 
 // jobConfigReader accumulates the job config of all the paths it reads.
@@ -1759,6 +1760,7 @@ type jobConfigReader struct {
 	// uniqueBasenames maps the basename of every loaded file to the path it was loaded from.
 	uniqueBasenames map[string]string
 	jc              JobConfig
+	prowIgnoredPath string
 	count           int
 	errs            []error
 	// prowIgnore belongs to the path that is currently being walked.
@@ -1842,10 +1844,13 @@ func (r *jobConfigReader) readFile(path string) {
 		r.errs = append(r.errs, err)
 		return
 	}
-	jc, err := mergeJobConfigs(r.jc, subConfig)
+	jc, err := mergeJobConfigs(r.jc, subConfig, r.prowIgnoredPath, path)
 	if err != nil {
 		r.errs = append(r.errs, err)
 		return
+	}
+	if r.jc.ProwIgnored == nil && jc.ProwIgnored != nil {
+		r.prowIgnoredPath = path
 	}
 	r.jc = jc
 	logrus.WithField("jobConfig", path).WithField("duration", time.Since(fileStart)).Traceln("config loaded")
@@ -1981,11 +1986,11 @@ func loadConfig(prowConfig string, jobConfigs []string, additionalProwConfigDirs
 		return &nc, nil
 	}
 
-	jc, err := ReadJobConfigs(jobConfigs, yamlOpts...)
+	jc, prowIgnoredPath, err := readJobConfigs(jobConfigs, filepath.Walk, yamlOpts...)
 	if err != nil {
 		return nil, err
 	}
-	if err := nc.mergeJobConfig(jc); err != nil {
+	if err := nc.mergeJobConfig(jc, prowConfig, prowIgnoredPath); err != nil {
 		return nil, err
 	}
 
@@ -2058,7 +2063,7 @@ func ReadFileMaybeGZIP(path string) ([]byte, error) {
 	return io.ReadAll(gzipReader)
 }
 
-func (c *Config) mergeJobConfig(jc JobConfig) error {
+func (c *Config) mergeJobConfig(jc JobConfig, prowConfigPath, jobConfigPath string) error {
 	m, err := mergeJobConfigs(JobConfig{
 		Presets:           c.Presets,
 		PresubmitsStatic:  c.PresubmitsStatic,
@@ -2066,7 +2071,7 @@ func (c *Config) mergeJobConfig(jc JobConfig) error {
 		PostsubmitsStatic: c.PostsubmitsStatic,
 		DecorateAllJobs:   c.DecorateAllJobs,
 		ProwIgnored:       c.ProwIgnored,
-	}, jc)
+	}, jc, prowConfigPath, jobConfigPath)
 	if err != nil {
 		return err
 	}
@@ -2083,7 +2088,7 @@ func (c *Config) mergeJobConfig(jc JobConfig) error {
 // Any input can enable decoration by default for the combined config.
 // Prow does not interpret per-file generator metadata, so the merge keeps
 // a.ProwIgnored if set and falls back to b.ProwIgnored otherwise.
-func mergeJobConfigs(a, b JobConfig) (JobConfig, error) {
+func mergeJobConfigs(a, b JobConfig, aPath, bPath string) (JobConfig, error) {
 	// Merge everything.
 	// *** Presets ***
 	c := JobConfig{}
@@ -2122,6 +2127,11 @@ func mergeJobConfigs(a, b JobConfig) (JobConfig, error) {
 	c.ProwIgnored = a.ProwIgnored
 	if c.ProwIgnored == nil {
 		c.ProwIgnored = b.ProwIgnored
+	} else if b.ProwIgnored != nil && !bytes.Equal(*a.ProwIgnored, *b.ProwIgnored) {
+		logrus.WithFields(logrus.Fields{
+			"keptFrom":      aPath,
+			"discardedFrom": bPath,
+		}).Warning("Keeping the first of differing prow_ignored values")
 	}
 	return c, nil
 }

@@ -34,6 +34,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	fuzz "github.com/google/gofuzz"
+	"github.com/sirupsen/logrus"
+	logrustest "github.com/sirupsen/logrus/hooks/test"
 	pipelinev1 "github.com/tektoncd/pipeline/pkg/apis/pipeline/v1"
 	v1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -3747,7 +3749,7 @@ func TestReadJobConfigRejectsWalkErrors(t *testing.T) {
 		return walkFn(filepath.Join(root, "vanished.yaml"), nil, walkError)
 	}
 
-	if _, err := readJobConfigs([]string{jobConfigDir}, walk); !errors.Is(err, walkError) {
+	if _, _, err := readJobConfigs([]string{jobConfigDir}, walk); !errors.Is(err, walkError) {
 		t.Fatalf("expected walk error, got %v", err)
 	}
 }
@@ -4067,10 +4069,11 @@ type loadJobConfigSettingsTestCase struct {
 	strict                  bool
 	expectedDecorateAllJobs bool
 	expectedProwIgnored     *json.RawMessage
+	expectedWarningFiles    [][2]string
 	expectedError           string
 }
 
-func (tc loadJobConfigSettingsTestCase) run(t *testing.T) {
+func (tc loadJobConfigSettingsTestCase) run(t *testing.T, hook *logrustest.Hook) {
 	const decorationDefaults = `
 plank:
   default_decoration_config_entries:
@@ -4089,6 +4092,7 @@ plank:
       gcs_credentials_secret: credentials
 `
 	prowConfig := filepath.Join(t.TempDir(), "config.yaml")
+	configPaths := map[string]string{"config.yaml": prowConfig}
 	contents := tc.prowConfig + decorationDefaults + validPeriodicJobConfig("opted-out") + "\n  decorate: false\n"
 	if err := os.WriteFile(prowConfig, []byte(contents), 0600); err != nil {
 		t.Fatalf("write prow config: %v", err)
@@ -4102,6 +4106,7 @@ plank:
 		if err := os.WriteFile(file, []byte(contents), 0600); err != nil {
 			t.Fatalf("write job config: %v", err)
 		}
+		configPaths[filepath.Base(file)] = file
 		paths = append(paths, file)
 	}
 	if tc.directory {
@@ -4111,6 +4116,7 @@ plank:
 	if tc.strict {
 		load = LoadStrict
 	}
+	hook.Reset()
 	cfg, err := load(prowConfig, paths, nil, "")
 	var actualError string
 	if err != nil {
@@ -4127,6 +4133,22 @@ plank:
 	}
 	if diff := cmp.Diff(tc.expectedProwIgnored, cfg.ProwIgnored); diff != "" {
 		t.Errorf("unexpected ignored metadata (-want +got):\n%s", diff)
+	}
+	var wantWarnings, gotWarnings [][2]string
+	for _, files := range tc.expectedWarningFiles {
+		wantWarnings = append(wantWarnings, [2]string{configPaths[files[0]], configPaths[files[1]]})
+	}
+	for _, entry := range hook.AllEntries() {
+		if entry.Message != "Keeping the first of differing prow_ignored values" {
+			continue
+		}
+		if entry.Level != logrus.WarnLevel {
+			t.Errorf("expected differing prow_ignored values to be logged at warn level, got %s", entry.Level)
+		}
+		gotWarnings = append(gotWarnings, [2]string{fmt.Sprint(entry.Data["keptFrom"]), fmt.Sprint(entry.Data["discardedFrom"])})
+	}
+	if diff := cmp.Diff(wantWarnings, gotWarnings); diff != "" {
+		t.Errorf("unexpected prow_ignored warning paths (-want +got):\n%s", diff)
 	}
 	if cfg.AllRepos == nil || cfg.ProwYAMLGetter == nil || cfg.ProwYAMLGetterWithDefaults == nil {
 		t.Error("merging job configs discarded runtime config state")
@@ -4147,6 +4169,11 @@ plank:
 }
 
 func TestLoadJobConfigSettings(t *testing.T) {
+	logger := logrus.StandardLogger()
+	previousHooks := logger.ReplaceHooks(make(logrus.LevelHooks))
+	t.Cleanup(func() { logger.ReplaceHooks(previousHooks) })
+	hook := logrustest.NewGlobal()
+
 	ignored := json.RawMessage(`{"owner":"test-platform"}`)
 	testCases := []loadJobConfigSettingsTestCase{
 		{
@@ -4192,10 +4219,11 @@ func TestLoadJobConfigSettings(t *testing.T) {
 			expectedProwIgnored: &ignored,
 		},
 		{
-			name:                "main config metadata is kept over differing job config metadata",
-			prowConfig:          "prow_ignored: {owner: test-platform}\n",
-			jobConfigs:          []string{"prow_ignored: {owner: other-team}\n"},
-			expectedProwIgnored: &ignored,
+			name:                 "main config metadata is kept over differing job config metadata",
+			prowConfig:           "prow_ignored: {owner: test-platform}\n",
+			jobConfigs:           []string{"prow_ignored: {owner: other-team}\n"},
+			expectedProwIgnored:  &ignored,
+			expectedWarningFiles: [][2]string{{"config.yaml", "job-0.yaml"}},
 		},
 		{
 			name: "job configs with differing metadata load",
@@ -4204,13 +4232,26 @@ func TestLoadJobConfigSettings(t *testing.T) {
 				"prow_ignored: {owner: other-team}\n",
 				"prow_ignored: {owner: third-team}\n",
 			},
-			expectedProwIgnored: &ignored,
+			expectedProwIgnored:  &ignored,
+			expectedWarningFiles: [][2]string{{"job-0.yaml", "job-1.yaml"}, {"job-0.yaml", "job-2.yaml"}},
+		},
+		{
+			name:       "warnings name the first definition in a job config directory",
+			prowConfig: "prow_ignored: {owner: test-platform}\n",
+			jobConfigs: []string{
+				"",
+				"prow_ignored: {owner: other-team}\n",
+				"prow_ignored: {owner: third-team}\n",
+			},
+			directory:            true,
+			expectedProwIgnored:  &ignored,
+			expectedWarningFiles: [][2]string{{"job-1.yaml", "job-2.yaml"}, {"config.yaml", "job-1.yaml"}},
 		},
 	}
 	for _, tc := range testCases {
 		for _, strict := range []bool{false, true} {
 			tc.strict = strict
-			t.Run(fmt.Sprintf("%s, strict: %t", tc.name, strict), tc.run)
+			t.Run(fmt.Sprintf("%s, strict: %t", tc.name, strict), func(t *testing.T) { tc.run(t, hook) })
 		}
 	}
 }

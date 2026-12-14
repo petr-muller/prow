@@ -17,9 +17,13 @@ limitations under the License.
 package config
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 
+	yaml3 "go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
@@ -31,14 +35,48 @@ import (
 func ParseTideQueries(data []byte) (TideQueries, error) {
 	var doc struct {
 		Tide struct {
-			Queries      []TideQuerySpec   `json:"queries"`
-			QueryPresets []TideQueryPreset `json:"query_presets"`
+			Queries      []TideQuerySpec `json:"queries"`
+			QueryPresets []struct {
+				Name              string `json:"name"`
+				TideQueryFragment `json:",inline"`
+				Orgs              json.RawMessage `json:"orgs"`
+				Repos             json.RawMessage `json:"repos"`
+				ExcludedRepos     json.RawMessage `json:"excludedRepos"`
+				Presets           json.RawMessage `json:"presets"`
+			} `json:"query_presets"`
 		} `json:"tide"`
 	}
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err
 	}
-	tide := TideGitHubConfig{Queries: doc.Tide.Queries, QueryPresets: doc.Tide.QueryPresets}
+	// Check the stream separately to preserve Load's YAML-to-JSON decoding rules.
+	stream := yaml3.NewDecoder(bytes.NewReader(data))
+	var document yaml3.Node
+	if err := stream.Decode(&document); err != nil && err != io.EOF {
+		return nil, fmt.Errorf("invalid Prow YAML document: %w", err)
+	}
+	if err := stream.Decode(&document); err == nil {
+		return nil, fmt.Errorf("expected a single Prow YAML document")
+	} else if err != io.EOF {
+		return nil, fmt.Errorf("invalid YAML after the first Prow document: %w", err)
+	}
+	tide := TideGitHubConfig{Queries: doc.Tide.Queries}
+	for i, preset := range doc.Tide.QueryPresets {
+		for _, field := range []struct {
+			name  string
+			value json.RawMessage
+		}{
+			{"orgs", preset.Orgs},
+			{"repos", preset.Repos},
+			{"excludedRepos", preset.ExcludedRepos},
+			{"presets", preset.Presets},
+		} {
+			if field.value != nil {
+				return nil, fmt.Errorf("tide.query_presets[%d].%s: field is not supported in a preset", i, field.name)
+			}
+		}
+		tide.QueryPresets = append(tide.QueryPresets, TideQueryPreset{Name: preset.Name, TideQueryFragment: preset.TideQueryFragment})
+	}
 	if err := tide.resolveQueries(); err != nil {
 		return nil, err
 	}

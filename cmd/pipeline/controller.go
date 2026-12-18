@@ -423,10 +423,10 @@ func abortDuplicatedProwJobs(c reconciler, pj *prowjobv1.ProwJob) (*prowjobv1.Pr
 	// do not abort the newest prowjob
 	for i := 0; i < len(pjs)-1; i++ {
 		newpj := pjs[i].DeepCopy()
-		now := c.now()
+		// Aborting a running duplicate refreshes its completion time.
+		markComplete(c, newpj, true)
 		newpj.Status.State = prowjobv1.AbortedState
 		newpj.Status.Description = descAborted
-		newpj.Status.CompletionTime = &now
 		newpj, err = c.patchProwJob(pjs[i], newpj)
 		if err != nil {
 			logrus.WithError(err).Error("failed to abort prowJob")
@@ -524,9 +524,7 @@ func reconcile(c reconciler, key string) error {
 		}
 		// Mark the job as done so sinker can clean it up. Without this,
 		// an aborted job never gets a completion time and is never removed.
-		if newpj.Status.CompletionTime.IsZero() {
-			now := c.now()
-			newpj.Status.CompletionTime = &now
+		if markComplete(c, newpj, false) {
 			if _, err = c.patchProwJob(pj, newpj); err != nil {
 				return fmt.Errorf("failed to mark aborted prowjob done: %w", err)
 			}
@@ -575,9 +573,8 @@ func updateProwJobState(c reconciler, key string, newPipelineRun bool, pj *prowj
 		if newpj.Status.StartTime.IsZero() {
 			newpj.Status.StartTime = c.now()
 		}
-		if newpj.Status.CompletionTime.IsZero() && !runningState(state) {
-			now := c.now()
-			newpj.Status.CompletionTime = &now
+		if !runningState(state) {
+			markComplete(c, newpj, false)
 		}
 		newpj.Status.State = state
 		newpj.Status.Description = msg
@@ -588,6 +585,16 @@ func updateProwJobState(c reconciler, key string, newPipelineRun bool, pj *prowj
 		}
 	}
 	return nil
+}
+
+// markComplete reports whether it set the job's completion time.
+func markComplete(c reconciler, pj *prowjobv1.ProwJob, overwrite bool) bool {
+	if !overwrite && !pj.Status.CompletionTime.IsZero() {
+		return false
+	}
+	now := c.now()
+	pj.Status.CompletionTime = &now
+	return true
 }
 
 // finalState returns true if the prowjob has already finished

@@ -256,6 +256,7 @@ func TestReconcile(t *testing.T) {
 	duplicateAppendix := "-duplicate"
 	logrus.SetLevel(logrus.DebugLevel)
 	now := metav1.Now()
+	previousCompletion := metav1.NewTime(now.Add(-time.Minute))
 	future := metav1.Time{Time: time.Now().Add(time.Minute)}
 	pipelineSpec := pipelinev1.PipelineRunSpec{}
 	noJobChange := func(pj prowjobv1.ProwJob, _ pipelinev1.PipelineRun) prowjobv1.ProwJob {
@@ -310,9 +311,10 @@ func TestReconcile(t *testing.T) {
 			duplicateStartTime: &future,
 			observedJob: &prowjobv1.ProwJob{
 				Status: prowjobv1.ProwJobStatus{
-					State:     prowjobv1.PendingState,
-					BuildID:   pipelineID,
-					StartTime: now,
+					State:          prowjobv1.PendingState,
+					BuildID:        pipelineID,
+					StartTime:      now,
+					CompletionTime: &previousCompletion,
 				},
 				Spec: prowjobv1.ProwJobSpec{
 					Agent:           prowjobv1.TektonAgent,
@@ -330,11 +332,6 @@ func TestReconcile(t *testing.T) {
 						CompletionTime: &now,
 					}
 					return pj
-				}
-				pj.Status = prowjobv1.ProwJobStatus{
-					StartTime: future,
-					State:     prowjobv1.PendingState,
-					BuildID:   pipelineID + duplicateAppendix,
 				}
 				return pj
 			},

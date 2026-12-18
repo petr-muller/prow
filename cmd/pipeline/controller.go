@@ -333,6 +333,7 @@ func (c *controller) cancelPipelineRun(pContext string, pipeline *pipelinev1.Pip
 	if pipeline.Spec.Status == pipelinev1.PipelineRunSpecStatusCancelledRunFinally {
 		return nil
 	}
+	pipeline = pipeline.DeepCopy()
 	pipeline.Spec.Status = pipelinev1.PipelineRunSpecStatusCancelledRunFinally
 	_, err = p.client.TektonV1().PipelineRuns(pipeline.Namespace).Update(context.TODO(), pipeline, metav1.UpdateOptions{})
 	return err

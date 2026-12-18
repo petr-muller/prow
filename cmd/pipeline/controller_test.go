@@ -33,13 +33,19 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/diff"
+	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/workqueue"
 	"knative.dev/pkg/apis"
 	duckv1 "knative.dev/pkg/apis/duck/v1"
 	prowjobv1 "sigs.k8s.io/prow/pkg/apis/prowjobs/v1"
+	prowjobfake "sigs.k8s.io/prow/pkg/client/clientset/versioned/fake"
+	prowjobinfo "sigs.k8s.io/prow/pkg/client/informers/externalversions"
 	"sigs.k8s.io/prow/pkg/config"
 	"sigs.k8s.io/prow/pkg/kube"
+	pipelinefake "sigs.k8s.io/prow/pkg/pipeline/clientset/versioned/fake"
+	pipelineinfo "sigs.k8s.io/prow/pkg/pipeline/informers/externalversions"
 	"sigs.k8s.io/prow/pkg/pod-utils/decorate"
 	"sigs.k8s.io/prow/pkg/pod-utils/downwardapi"
 )
@@ -949,6 +955,65 @@ func TestReconcile(t *testing.T) {
 				t.Errorf("pipelineruns do not match:\n%s", diff.Diff(expectedPipelineRuns, r.pipelines))
 			}
 		})
+	}
+}
+
+func TestReconcileRetriesFailedPipelineRunCancellation(t *testing.T) {
+	const namespace = "test"
+	const name = "aborted-job"
+	pj := &prowjobv1.ProwJob{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+		Spec:       prowjobv1.ProwJobSpec{Agent: prowjobv1.TektonAgent},
+		Status:     prowjobv1.ProwJobStatus{State: prowjobv1.AbortedState},
+	}
+	run := &pipelinev1.PipelineRun{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
+	prowJobs := prowjobfake.NewSimpleClientset(pj.DeepCopy())
+	pipelineRuns := pipelinefake.NewSimpleClientset(run.DeepCopy())
+	pjInformer := prowjobinfo.NewSharedInformerFactory(prowJobs, 0).Prow().V1().ProwJobs()
+	runInformer := pipelineinfo.NewSharedInformerFactory(pipelineRuns, 0).Tekton().V1().PipelineRuns()
+	// Seed both caches directly so they do not refresh between attempts.
+	if err := pjInformer.Informer().GetIndexer().Add(pj); err != nil {
+		t.Fatal(err)
+	}
+	if err := runInformer.Informer().GetIndexer().Add(run); err != nil {
+		t.Fatal(err)
+	}
+
+	cancelErr := errors.New("PipelineRun cancellation rejected")
+	updates := 0
+	pipelineRuns.PrependReactor("update", "pipelineruns", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		updates++
+		updatedRun := action.(clienttesting.UpdateAction).GetObject().(*pipelinev1.PipelineRun)
+		if updatedRun.Spec.Status != pipelinev1.PipelineRunSpecStatusCancelledRunFinally {
+			t.Errorf("update %d: got PipelineRun status %q, want %q", updates, updatedRun.Spec.Status, pipelinev1.PipelineRunSpecStatusCancelledRunFinally)
+		}
+		return true, nil, cancelErr
+	})
+
+	cfg := &config.Config{ProwConfig: config.ProwConfig{ProwJobNamespace: namespace}}
+	c := &controller{
+		config:   func() *config.Config { return cfg },
+		pjc:      prowJobs,
+		pjLister: pjInformer.Lister(),
+		pipelines: map[string]pipelineConfig{
+			kube.DefaultClusterAlias: {client: pipelineRuns, informer: runInformer},
+		},
+	}
+	key := toKey(kube.DefaultClusterAlias, namespace, name)
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := reconcile(c, key); !errors.Is(err, cancelErr) {
+			t.Errorf("reconcile %d: got error %v, want %v", attempt, err, cancelErr)
+		}
+		if updates != attempt {
+			t.Errorf("reconcile %d: got %d cancellation updates, want %d", attempt, updates, attempt)
+		}
+		observedJob, err := prowJobs.ProwV1().ProwJobs(namespace).Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if observedJob.Status.CompletionTime != nil {
+			t.Errorf("reconcile %d: got CompletionTime %v, want nil", attempt, observedJob.Status.CompletionTime)
+		}
 	}
 }
 
